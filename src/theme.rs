@@ -151,6 +151,8 @@ pub struct Builder<'a> {
     pub t: Tokens,
     pub diags: &'a mut Diags,
     pub base_dir: PathBuf,
+    fontdb: Arc<usvg::fontdb::Database>,
+    images: std::collections::HashMap<String, Option<Arc<ImageData>>>,
     fg: Color,
     scale: f32,
     collect_ids: bool,
@@ -166,9 +168,9 @@ pub struct BuiltSlide {
 }
 
 impl<'a> Builder<'a> {
-    pub fn new(t: Tokens, diags: &'a mut Diags, base_dir: PathBuf) -> Builder<'a> {
+    pub fn new(t: Tokens, diags: &'a mut Diags, base_dir: PathBuf, fontdb: Arc<usvg::fontdb::Database>) -> Builder<'a> {
         let fg = t.fg;
-        Builder { t, diags, base_dir, fg, scale: 1.0, collect_ids: true, ids: HashSet::new(), slide_no: 0 }
+        Builder { t, diags, base_dir, fontdb, images: Default::default(), fg, scale: 1.0, collect_ids: true, ids: HashSet::new(), slide_no: 0 }
     }
 
     pub fn build_slide(&mut self, s: &Slide, number: usize) -> BuiltSlide {
@@ -243,7 +245,7 @@ impl<'a> Builder<'a> {
                     seen_heading = true;
                     check_attrs(self.diags, &b.attrs, b.span, "a heading", &[], &[]);
                     let mut bar = Node::new(Role::Decoration, Kind::Shape { ellipse: false }).fill(self.t.accent).radius(3.0);
-                    bar.frame = Frame { w: Some(96.0), h: Some(8.0), max_w: None };
+                    bar.frame = Frame { w: Some(96.0), h: Some(8.0), ..Frame::default() };
                     let mut barwrap = Node::hstack(Role::Decoration, 0.0, Align::Start, vec![bar]);
                     barwrap.boxm.pad.bottom = 12.0;
                     kids.push(barwrap);
@@ -434,16 +436,20 @@ impl<'a> Builder<'a> {
                 if let Some(h) = b.attrs.num("height", b.span, self.diags) {
                     n.frame.h = Some(h);
                 }
+                n.frame.flex = n.frame.h.is_none();
+                let flex = n.frame.flex;
                 let key = self.register_id(&b.attrs, b.span);
                 if b.attrs.has("caption") && !alt.is_empty() {
                     let st = Style { color: t.muted, ..self.style(FontId::Sans, t.small * 1.1) };
                     let cap = Node::new(Role::Caption, Kind::Text(para(vec![Run { text: alt.clone(), style: st }], TextAlign::Center, 1.3)));
                     let mut s = Node::vstack(Role::Figure, 10.0, vec![n, cap]).span(b.span).key(key).op(appear(b.step));
                     s.kind = Kind::Stack { axis: Axis::V, gap: 10.0, cross: Align::Center, main: Align::Start };
+                    s.frame.flex = flex;
                     s
                 } else {
                     let mut wrap = Node::new(Role::Group, Kind::Layer { h: Align::Center, v: Align::Start }).key(key).op(appear(b.step)).span(b.span);
                     n.key = None;
+                    wrap.frame.flex = flex;
                     wrap.children.push(n);
                     wrap
                 }
@@ -537,7 +543,17 @@ impl<'a> Builder<'a> {
         Node::vstack(Role::List, size * 0.32, kids).span(b.span).key(key).op(appear(b.step))
     }
 
+    /// Each file is read once per deck, however often it is used.
     fn load_image(&mut self, path: &str, span: Span) -> Option<Arc<ImageData>> {
+        if let Some(hit) = self.images.get(path) {
+            return hit.clone();
+        }
+        let img = self.read_image(path, span);
+        self.images.insert(path.to_string(), img.clone());
+        img
+    }
+
+    fn read_image(&mut self, path: &str, span: Span) -> Option<Arc<ImageData>> {
         let full = self.base_dir.join(path);
         let bytes = match std::fs::read(&full) {
             Ok(b) => b,
@@ -546,16 +562,54 @@ impl<'a> Builder<'a> {
                 return None;
             }
         };
+        if looks_like_svg(path, &bytes) {
+            return self.load_svg(path, bytes, span);
+        }
         let format = match imagesize::image_type(&bytes) {
             Ok(imagesize::ImageType::Png) => ImageFormat::Png,
             Ok(imagesize::ImageType::Jpeg) => ImageFormat::Jpeg,
             _ => {
-                self.diags.error(span, format!("`{path}` is not a PNG or JPEG image")).hint("other formats are not supported yet; convert the image to PNG");
+                self.diags.error(span, format!("`{path}` is not a PNG, JPEG or SVG image")).hint("other formats are not supported yet; convert the image to PNG");
                 return None;
             }
         };
         let dim = imagesize::blob_size(&bytes).ok()?;
-        Some(Arc::new(ImageData { bytes: Arc::new(bytes), format, px: (dim.width as u32, dim.height as u32) }))
+        Some(Arc::new(ImageData { bytes: Arc::new(bytes), format, px: (dim.width as u32, dim.height as u32), svg: None }))
+    }
+
+    fn load_svg(&mut self, path: &str, bytes: Vec<u8>, span: Span) -> Option<Arc<ImageData>> {
+        let full = self.base_dir.join(path);
+        let opt = usvg::Options {
+            resources_dir: full.parent().map(|p| p.to_path_buf()),
+            fontdb: self.fontdb.clone(),
+            font_family: self.fontdb.family_name(&usvg::fontdb::Family::SansSerif).to_string(),
+            languages: vec!["ja".into(), "en".into()],
+            ..Default::default()
+        };
+        let fixed = std::str::from_utf8(&bytes).ok().and_then(prepare_drawio);
+        let tree = match usvg::Tree::from_data(fixed.as_deref().map_or(&bytes[..], str::as_bytes), &opt) {
+            Ok(t) => t,
+            Err(e) => {
+                self.diags.error(span, format!("cannot read SVG `{path}`: {e}"));
+                return None;
+            }
+        };
+        // Fonts the picture asks for that the deck does not have.
+        let mut asked = Vec::new();
+        svg_families(tree.root(), &mut asked);
+        let missing: Vec<String> = asked
+            .into_iter()
+            .filter(|fam| !self.fontdb.faces().any(|f| f.families.iter().any(|(n, _)| n.eq_ignore_ascii_case(fam))))
+            .collect();
+        if !missing.is_empty() {
+            let sans = self.fontdb.family_name(&usvg::fontdb::Family::SansSerif).to_string();
+            self.diags
+                .note(span, format!("`{path}` asks for {}; its text is drawn with {sans}", missing.iter().map(|m| format!("`{m}`")).collect::<Vec<_>>().join(", ")))
+                .hint("fonts are pinned to the deck's; convert the SVG's text to paths to keep its own font");
+        }
+        let sz = tree.size();
+        let px = (sz.width().round().max(1.0) as u32, sz.height().round().max(1.0) as u32);
+        Some(Arc::new(ImageData { bytes: Arc::new(bytes), format: ImageFormat::Svg, px, svg: Some(Arc::new(tree)) }))
     }
 
     // -------------------------------------------------------------- inlines
@@ -857,6 +911,122 @@ impl<'a> Builder<'a> {
             terms.push((1.0, Term::Num(0.0)));
         }
         Expr { terms, span: Some(span) }
+    }
+}
+
+fn looks_like_svg(path: &str, bytes: &[u8]) -> bool {
+    if path.to_ascii_lowercase().ends_with(".svg") {
+        return true;
+    }
+    let head = String::from_utf8_lossy(&bytes[..bytes.len().min(512)]);
+    let head = head.trim_start_matches('\u{feff}').trim_start();
+    head.starts_with("<svg") || (head.starts_with("<?xml") && head.contains("<svg"))
+}
+
+/// draw.io exports lean on browser features that SVG renderers lack. Returns
+/// the rewritten source, or `None` when nothing needed changing.
+fn prepare_drawio(s: &str) -> Option<String> {
+    const WARNING: &str = "Text is not SVG - cannot display";
+    const BROKEN: &str = ">[Object]</text>";
+    if !s.contains("light-dark(") && !s.contains(WARNING) && !s.contains(BROKEN) {
+        return None;
+    }
+    let mut s = resolve_light_dark(s);
+    // Some exports write `[Object]` as the plain-text fallback of an HTML
+    // label; take the words from the HTML instead.
+    let mut from = 0;
+    while let Some(k) = s[from..].find(BROKEN).map(|k| k + from) {
+        from = k + 1;
+        let Some(fo) = s[..k].rfind("<foreignObject") else { continue };
+        let Some(fo_end) = s[fo..k].find("</foreignObject>").map(|e| e + fo) else { continue };
+        let words = html_text(&s[fo..fo_end]);
+        if words.is_empty() {
+            continue;
+        }
+        s.replace_range(k + 1..k + BROKEN.len() - "</text>".len(), &words);
+    }
+    // The footer that only renderers without HTML-in-SVG show; browsers hide it.
+    while let Some(w) = s.find(WARNING) {
+        let (Some(a), Some(b)) = (s[..w].rfind("<switch"), s[w..].find("</switch>")) else { break };
+        s.replace_range(a..w + b + "</switch>".len(), "");
+    }
+    Some(s)
+}
+
+/// The text of an HTML fragment, tags dropped and line breaks made spaces.
+/// Entities are kept as written: the result goes back into XML.
+fn html_text(h: &str) -> String {
+    let h = h.replace("<br>", " ").replace("<br/>", " ").replace("<br />", " ");
+    let mut out = String::new();
+    let mut in_tag = false;
+    for c in h.chars() {
+        match c {
+            '<' => in_tag = true,
+            '>' => in_tag = false,
+            c if !in_tag => out.push(c),
+            _ => {}
+        }
+    }
+    out.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// CSS `light-dark(a, b)` (draw.io exports use it) is not SVG; slides are a
+/// light scheme, so keep `a`.
+fn resolve_light_dark(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut rest = s;
+    while let Some(i) = rest.find("light-dark(") {
+        out.push_str(&rest[..i]);
+        let args = &rest[i + "light-dark(".len()..];
+        let (mut depth, mut comma, mut end) = (0, None, None);
+        for (k, c) in args.char_indices() {
+            match c {
+                '(' => depth += 1,
+                ')' if depth == 0 => {
+                    end = Some(k);
+                    break;
+                }
+                ')' => depth -= 1,
+                ',' if depth == 0 && comma.is_none() => comma = Some(k),
+                _ => {}
+            }
+        }
+        match (comma, end) {
+            (Some(c), Some(e)) => {
+                out.push_str(args[..c].trim());
+                rest = &args[e + 1..];
+            }
+            _ => {
+                out.push_str("light-dark(");
+                rest = args;
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Named font families used by text in an SVG (generic families excluded).
+fn svg_families(g: &usvg::Group, out: &mut Vec<String>) {
+    for n in g.children() {
+        match n {
+            usvg::Node::Group(c) => svg_families(c, out),
+            usvg::Node::Text(t) => {
+                for ch in t.chunks() {
+                    for sp in ch.spans() {
+                        for fam in sp.font().families() {
+                            if let usvg::FontFamily::Named(name) = fam {
+                                if !out.contains(name) {
+                                    out.push(name.clone());
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+        n.subroots(|sub| svg_families(sub, out));
     }
 }
 

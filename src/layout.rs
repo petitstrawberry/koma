@@ -52,7 +52,14 @@ impl<'a> Engine<'a> {
                     (None, Some(fh)) => Size { w: fh * pw / ph, h: fh },
                     (Some(fw), Some(fh)) => Size { w: fw, h: fh },
                     (None, None) => {
-                        let s = (iw / pw).min(1.0);
+                        // Raster images never grow past their pixels; vectors may.
+                        let mut s = iw / pw;
+                        if let Some(h) = ih {
+                            s = s.min(h / ph);
+                        }
+                        if img.svg.is_none() {
+                            s = s.min(1.0);
+                        }
                         Size { w: pw * s, h: ph * s }
                     }
                 }
@@ -128,7 +135,7 @@ impl<'a> Engine<'a> {
     }
 
     fn is_flexible(n: &Node) -> bool {
-        matches!(n.kind, Kind::Fit { .. })
+        matches!(n.kind, Kind::Fit { .. }) || n.frame.flex
     }
 
     fn vstack_sizes(&mut self, n: &Node, iw: f32, ih: Option<f32>, gap: f32) -> Vec<Size> {
@@ -140,9 +147,11 @@ impl<'a> Engine<'a> {
                 used += sizes[i].h;
             }
         }
+        // Flexible children share what the fixed ones leave.
+        let flex = n.children.iter().filter(|c| Self::is_flexible(c)).count().max(1) as f32;
         for (i, c) in n.children.iter().enumerate() {
             if Self::is_flexible(c) {
-                sizes[i] = self.measure(c, iw, ih.map(|h| (h - used).max(0.0)));
+                sizes[i] = self.measure(c, iw, ih.map(|h| ((h - used) / flex).max(0.0)));
             }
         }
         sizes

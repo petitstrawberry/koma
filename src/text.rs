@@ -57,6 +57,29 @@ impl Fonts {
     pub fn get(&self, id: FontId) -> &FontEntry {
         &self.list[id as usize]
     }
+
+    /// A font database for SVG images holding only the deck fonts. Every
+    /// generic family maps to the deck's sans, and a family the database does
+    /// not have falls back to it, so an SVG draws the same on every machine.
+    pub fn svg_fontdb(&self) -> std::sync::Arc<usvg::fontdb::Database> {
+        let mut db = usvg::fontdb::Database::new();
+        let mut seen: Vec<*const u8> = Vec::new();
+        for f in &self.list {
+            if seen.contains(&f.data.as_ptr()) {
+                continue;
+            }
+            seen.push(f.data.as_ptr());
+            db.load_font_source(usvg::fontdb::Source::Binary(std::sync::Arc::new(f.data)));
+        }
+        let sans = self.get(FontId::Sans).name.clone();
+        let mono = self.get(FontId::Mono).name.clone();
+        db.set_sans_serif_family(sans.clone());
+        db.set_serif_family(sans.clone());
+        db.set_cursive_family(sans.clone());
+        db.set_fantasy_family(sans);
+        db.set_monospace_family(mono);
+        std::sync::Arc::new(db)
+    }
 }
 
 fn leak(path: &str) -> Result<&'static [u8], String> {

@@ -100,7 +100,7 @@ fn main() -> ExitCode {
     // Middle: build view trees and lay them out
     let size = tokens.canvas;
     let title = if tokens.title.is_empty() { args.input.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default() } else { tokens.title.clone() };
-    let mut builder = theme::Builder::new(tokens, &mut diags, base_dir);
+    let mut builder = theme::Builder::new(tokens, &mut diags, base_dir, fonts.svg_fontdb());
     let mut built = Vec::new();
     for (i, s) in deck.slides.iter().enumerate() {
         built.push((builder.build_slide(s, i + 1), s));

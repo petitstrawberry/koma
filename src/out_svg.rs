@@ -103,8 +103,13 @@ fn prim(p: &Prim, out: &mut String, glyphs: &mut GlyphSet) {
             let mime = match img.format {
                 ImageFormat::Png => "image/png",
                 ImageFormat::Jpeg => "image/jpeg",
+                ImageFormat::Svg => "image/svg+xml",
             };
-            let b64 = base64::engine::general_purpose::STANDARD.encode(img.bytes.as_slice());
+            let b64 = match &img.svg {
+                // The resolved tree, with text already turned into outlines.
+                Some(tree) => base64::engine::general_purpose::STANDARD.encode(tree.to_string(&usvg::WriteOptions::default())),
+                None => base64::engine::general_purpose::STANDARD.encode(img.bytes.as_slice()),
+            };
             write!(out, "<image x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" preserveAspectRatio=\"none\" href=\"data:{mime};base64,{b64}\"/>", f(r.x), f(r.y), f(r.w), f(r.h)).unwrap();
         }
         Prim::Glyphs(run) => {

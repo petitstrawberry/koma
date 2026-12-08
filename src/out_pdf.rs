@@ -296,11 +296,20 @@ impl Ctx<'_> {
                     s.draw_path(&path);
                 }
             }
+            Prim::Image { r, img } if img.svg.is_some() => {
+                use krilla_svg::{SurfaceExt, SvgSettings};
+                if let Some(sz) = Size::from_wh(r.w, r.h) {
+                    s.push_transform(&Transform::from_translate(r.x, r.y));
+                    s.draw_svg(img.svg.as_ref().unwrap(), sz, SvgSettings::default());
+                    s.pop();
+                }
+            }
             Prim::Image { r, img } => {
                 let data: krilla::Data = img.bytes.clone().into();
                 let im = match img.format {
                     ImageFormat::Png => Image::from_png(data, true),
                     ImageFormat::Jpeg => Image::from_jpeg(data, true),
+                    ImageFormat::Svg => unreachable!("svg images carry a tree"),
                 };
                 if let (Ok(im), Some(sz)) = (im, Size::from_wh(r.w, r.h)) {
                     s.push_transform(&Transform::from_translate(r.x, r.y));
