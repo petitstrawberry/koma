@@ -132,6 +132,9 @@ pub struct Para {
     pub align: TextAlign,
     pub line_height: f32,
     pub wrap: bool,
+    /// Headings: break at phrase boundaries when that costs no extra line,
+    /// then make the lines about equally long.
+    pub balance: bool,
 }
 
 pub struct ParaLayout {
@@ -145,6 +148,8 @@ pub struct ParaLayout {
 }
 
 pub struct LineLayout {
+    /// Blank half of an opening bracket that starts the line; drawn to the left of the box edge.
+    pub lead: f32,
     pub top: f32,
     pub baseline: f32,
     pub height: f32,
@@ -161,6 +166,28 @@ struct G {
     cluster_end: usize,
     run: usize,
     space: bool,
+    punct: Option<Punct>,
+    /// Blank space inside the glyph's own box before its ink (a full-width
+    /// opening bracket) and after it (a full-width closing bracket, 、。).
+    lead: f32,
+    trail: f32,
+}
+
+/// Japanese punctuation whose full-width glyph is half ink, half blank.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Punct {
+    Open,
+    Close,
+    Stop,
+}
+
+fn punct_class(c: char) -> Option<Punct> {
+    match c {
+        '「' | '『' | '（' | '〔' | '［' | '｛' | '〈' | '《' | '【' | '〘' | '〖' | '‘' | '“' => Some(Punct::Open),
+        '」' | '』' | '）' | '〕' | '］' | '｝' | '〉' | '》' | '】' | '〙' | '〗' | '’' | '”' => Some(Punct::Close),
+        '、' | '。' | '，' | '．' => Some(Punct::Stop),
+        _ => None,
+    }
 }
 
 struct Shaped {
@@ -194,61 +221,90 @@ fn shape(fonts: &Fonts, para: &Para) -> Shaped {
             if infos[k].glyph_id == 0 && !ch.is_whitespace() && !missing.contains(&ch) {
                 missing.push(ch);
             }
+            let adv = pos[k].x_advance as f32 * scale;
+            // Only full-width forms have the blank half; proportional quotes do not.
+            let punct = punct_class(ch).filter(|_| adv >= run.style.size * 0.9);
+            let half = adv / 2.0;
             glyphs.push(G {
                 id: infos[k].glyph_id as u16,
-                adv: pos[k].x_advance as f32 * scale,
+                adv,
                 dx: pos[k].x_offset as f32 * scale,
                 dy: pos[k].y_offset as f32 * scale,
                 cluster: base + c,
                 cluster_end: base + end,
                 run: ri,
                 space: ch.is_whitespace(),
+                punct,
+                lead: if punct == Some(Punct::Open) { half } else { 0.0 },
+                trail: if matches!(punct, Some(Punct::Close | Punct::Stop)) { half } else { 0.0 },
             });
+        }
+    }
+    // Consecutive punctuation shares one blank half instead of two
+    // (「。（」, 「」「」, 「（「」): the earlier glyph gives up its blank side.
+    for k in 0..glyphs.len().saturating_sub(1) {
+        let (a, b) = (glyphs[k].punct, glyphs[k + 1].punct);
+        let squeeze = match (a, b) {
+            (Some(Punct::Close | Punct::Stop), Some(_)) => true,
+            (Some(Punct::Open), Some(Punct::Open)) => true,
+            _ => false,
+        };
+        if squeeze {
+            let g = &mut glyphs[k];
+            g.adv -= g.adv / 2.0;
+            g.trail = 0.0;
         }
     }
     Shaped { glyphs, text, missing }
 }
 
-pub fn layout_para(fonts: &Fonts, para: &Para, max_w: f32) -> ParaLayout {
-    let sh = shape(fonts, para);
-    let g = &sh.glyphs;
+type Lines = Vec<(Vec<usize>, f32)>;
 
-    // Segments between break opportunities.
-    let mut breaks: Vec<(usize, bool)> = if para.wrap {
-        linebreaks(&sh.text).map(|(i, o)| (i, o == BreakOpportunity::Mandatory)).collect()
-    } else {
-        vec![(sh.text.len(), true)]
-    };
-    if breaks.last().map_or(true, |b| b.0 != sh.text.len()) {
-        breaks.push((sh.text.len(), true));
-    }
+/// Blank at the end of a line: trailing spaces, and the blank half of a
+/// closing bracket or 、。 that ends it.
+fn tail_blank(g: &[G], idx: &[usize]) -> f32 {
+    let spaces: f32 = idx.iter().rev().take_while(|&&i| g[i].space).map(|&i| g[i].adv).sum();
+    let last = idx.iter().rev().find(|&&i| !g[i].space);
+    spaces + last.map_or(0.0, |&i| g[i].trail)
+}
 
-    let mut lines: Vec<(Vec<usize>, f32)> = Vec::new();
+fn head_blank(g: &[G], idx: &[usize]) -> f32 {
+    idx.first().map_or(0.0, |&i| g[i].lead)
+}
+
+fn line_width(g: &[G], idx: &[usize], raw: f32) -> f32 {
+    raw - tail_blank(g, idx) - head_blank(g, idx)
+}
+
+/// Greedy line breaking over the given break opportunities.
+fn break_lines(g: &[G], text_len: usize, breaks: &[(usize, bool)], max_w: f32, wrap: bool) -> (Lines, f32) {
+    let mut lines: Lines = Vec::new();
     let mut cur: Vec<usize> = Vec::new();
     let mut cur_w = 0.0;
     let mut gi = 0;
     let mut overflow: f32 = 0.0;
-    let trailing = |idx: &[usize]| -> f32 { idx.iter().rev().take_while(|&&i| g[i].space).map(|&i| g[i].adv).sum() };
-
-    for &(bpos, mandatory) in &breaks {
+    for &(bpos, mandatory) in breaks {
         let mut seg = Vec::new();
         while gi < g.len() && g[gi].cluster < bpos {
             seg.push(gi);
             gi += 1;
         }
         let seg_w: f32 = seg.iter().map(|&i| g[i].adv).sum();
-        let seg_trail = trailing(&seg);
-        if !cur.is_empty() && cur_w + seg_w - seg_trail > max_w + 0.01 {
-            let w = cur_w - trailing(&cur);
-            lines.push((std::mem::take(&mut cur), w));
-            cur_w = 0.0;
+        if !cur.is_empty() {
+            let mut joined = cur.clone();
+            joined.extend(&seg);
+            if line_width(g, &joined, cur_w + seg_w) > max_w + 0.01 {
+                let w = line_width(g, &cur, cur_w);
+                lines.push((std::mem::take(&mut cur), w));
+                cur_w = 0.0;
+            }
         }
-        if para.wrap && cur.is_empty() && seg_w - seg_trail > max_w + 0.01 {
+        if wrap && cur.is_empty() && line_width(g, &seg, seg_w) > max_w + 0.01 {
             // A single piece wider than the box: break it by cluster and report.
-            overflow = overflow.max(seg_w - seg_trail - max_w);
+            overflow = overflow.max(line_width(g, &seg, seg_w) - max_w);
             for i in seg {
-                if !cur.is_empty() && cur_w + g[i].adv > max_w + 0.01 {
-                    let w = cur_w;
+                if !cur.is_empty() && cur_w + g[i].adv - head_blank(g, &cur) > max_w + 0.01 {
+                    let w = line_width(g, &cur, cur_w);
                     lines.push((std::mem::take(&mut cur), w));
                     cur_w = 0.0;
                 }
@@ -259,16 +315,77 @@ pub fn layout_para(fonts: &Fonts, para: &Para, max_w: f32) -> ParaLayout {
             cur.extend(seg);
             cur_w += seg_w;
         }
-        if mandatory && bpos < sh.text.len() {
-            let w = cur_w - trailing(&cur);
+        if mandatory && bpos < text_len {
+            let w = line_width(g, &cur, cur_w);
             lines.push((std::mem::take(&mut cur), w));
             cur_w = 0.0;
         }
     }
     if !cur.is_empty() || lines.is_empty() {
-        let w = cur_w - trailing(&cur);
+        let w = line_width(g, &cur, cur_w);
         lines.push((cur, w));
     }
+    (lines, overflow)
+}
+
+/// A last line of one or two characters (punctuation aside) reads as a
+/// mistake on a slide.
+fn is_orphan(g: &[G], idx: &[usize]) -> bool {
+    idx.iter().filter(|&&i| !g[i].space && !matches!(g[i].punct, Some(Punct::Close | Punct::Stop))).count() <= 2
+}
+
+pub fn layout_para(fonts: &Fonts, para: &Para, max_w: f32) -> ParaLayout {
+    let sh = shape(fonts, para);
+    let g = &sh.glyphs;
+
+    let mut breaks: Vec<(usize, bool)> = if para.wrap {
+        linebreaks(&sh.text).map(|(i, o)| (i, o == BreakOpportunity::Mandatory)).collect()
+    } else {
+        vec![(sh.text.len(), true)]
+    };
+    if breaks.last().map_or(true, |b| b.0 != sh.text.len()) {
+        breaks.push((sh.text.len(), true));
+    }
+
+    let (mut lines, overflow) = break_lines(g, sh.text.len(), &breaks, max_w, para.wrap);
+    let n = lines.len();
+    if para.wrap && n > 1 && overflow == 0.0 {
+        if para.balance {
+            // Phrase boundaries: after spaces and after closing punctuation.
+            let phrase: Vec<(usize, bool)> = breaks
+                .iter()
+                .copied()
+                .filter(|&(b, m)| {
+                    m || b == sh.text.len() || {
+                        let prev = sh.text[..b].chars().next_back().unwrap_or(' ');
+                        prev.is_whitespace() || matches!(punct_class(prev), Some(Punct::Close | Punct::Stop)) || "!?！？".contains(prev)
+                    }
+                })
+                .collect();
+            let fits = |w: f32, set: &[(usize, bool)]| {
+                let (l, o) = break_lines(g, sh.text.len(), set, w, true);
+                (l.len() == n && o == 0.0).then_some(l)
+            };
+            let set = if fits(max_w, &phrase).is_some() { phrase } else { breaks.clone() };
+            // Narrowest width that still needs no more lines.
+            let (mut lo, mut hi) = (0.0, max_w);
+            for _ in 0..18 {
+                let mid = (lo + hi) / 2.0;
+                if fits(mid, &set).is_some() { hi = mid } else { lo = mid }
+            }
+            lines = fits(hi, &set).unwrap_or(lines);
+        } else if is_orphan(g, &lines[n - 1].0) {
+            // Narrow the measure a little so the line before gives up a few characters.
+            for k in 1..=8 {
+                let (l, o) = break_lines(g, sh.text.len(), &breaks, max_w * (1.0 - 0.03 * k as f32), true);
+                if l.len() == n && o == 0.0 && !is_orphan(g, &l[n - 1].0) {
+                    lines = l;
+                    break;
+                }
+            }
+        }
+    }
+    let mut overflow = overflow;
 
     // Vertical metrics: each line is as tall as its largest run.
     let mut out = Vec::new();
@@ -286,7 +403,8 @@ pub fn layout_para(fonts: &Fonts, para: &Para, max_w: f32) -> ParaLayout {
         if !para.wrap {
             overflow = overflow.max(w - max_w);
         }
-        out.push(LineLayout { top: y, baseline, height: h, width: w, glyphs: idx });
+        let lead = head_blank(g, &idx);
+        out.push(LineLayout { top: y, baseline, height: h, width: w, lead, glyphs: idx });
         y += h;
     }
     ParaLayout { width: natural.min(max_w), height: y, natural_width: natural, lines: out, overflow: overflow.max(0.0), missing: sh.missing }
@@ -335,7 +453,7 @@ pub fn paint(fonts: &Fonts, para: &Para, r: Rect) -> (Vec<Prim>, ParaLayout) {
             TextAlign::Center => (r.w - line.width) / 2.0,
             TextAlign::Right => r.w - line.width,
         };
-        let mut pen = r.x + dx;
+        let mut pen = r.x + dx - line.lead;
         let mut k = 0;
         while k < line.glyphs.len() {
             let ri = g[line.glyphs[k]].run;

@@ -250,7 +250,7 @@ impl<'a> Builder<'a> {
                     barwrap.boxm.pad.bottom = 12.0;
                     kids.push(barwrap);
                     let style = self.style(FontId::SansBold, 68.0);
-                    kids.push(self.text_node(Role::Title, text, style, TextAlign::Left, 1.25, b));
+                    kids.push(balanced(self.text_node(Role::Title, text, style, TextAlign::Left, 1.25, b)));
                 }
                 BlockKind::Paragraph(text) if seen_heading => {
                     let first_para = !kids.iter().any(|k: &Node| k.role == Role::Subtitle);
@@ -280,7 +280,7 @@ impl<'a> Builder<'a> {
             match &b.kind {
                 BlockKind::Heading { text, .. } if kids.is_empty() => {
                     let st = self.style(FontId::SansBold, 64.0);
-                    kids.push(self.text_node(Role::Title, text, st, TextAlign::Left, 1.25, b));
+                    kids.push(balanced(self.text_node(Role::Title, text, st, TextAlign::Left, 1.25, b)));
                 }
                 BlockKind::Paragraph(text) if !kids.is_empty() && paras == 0 => {
                     paras += 1;
@@ -380,7 +380,7 @@ impl<'a> Builder<'a> {
                 };
                 let style = self.style(FontId::SansBold, size);
                 let align = self.align_attr(&b.attrs, b.span);
-                let mut n = self.text_node(Role::Heading(*level), text, style, align, 1.25, b);
+                let mut n = balanced(self.text_node(Role::Heading(*level), text, style, align, 1.25, b));
                 if *level <= 2 {
                     n.boxm.pad.bottom = 6.0;
                 }
@@ -1083,12 +1083,20 @@ fn bold(f: FontId) -> FontId {
     }
 }
 
+/// Headings break at phrase boundaries and into lines of similar length.
+fn balanced(mut n: Node) -> Node {
+    if let Kind::Text(p) = &mut n.kind {
+        p.balance = true;
+    }
+    n
+}
+
 fn empty() -> Node {
     Node::vstack(Role::Group, 0.0, vec![])
 }
 
 pub fn para(runs: Vec<Run>, align: TextAlign, line_height: f32) -> Para {
-    Para { runs, align, line_height, wrap: true }
+    Para { runs, align, line_height, wrap: true, balance: false }
 }
 
 fn appear(step: Option<u32>) -> Timeline {

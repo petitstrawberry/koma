@@ -17,6 +17,9 @@ cargo build --release
 - Steps: `.step`, `step=N`, code `hl="1|3-4"`. Hidden steps keep their space.
 - Same `#id` on consecutive slides morphs in HTML; PDF reports the downgrade as a diagnostic.
 - Overflow, unknown attributes/layouts/ids, anchor cycles, contrast and small text are diagnostics with source spans.
+- Tables are GFM pipe tables. Columns size like CSS auto layout; `{.step}` at the end of a row reveals it; `{.wide}` on the line after the table stretches it.
+- Images are PNG, JPEG or SVG, and shrink to the height left on the slide. SVGs are resolved once with usvg against the deck fonts only, so their text draws identically in every output. draw.io exports are cleaned up (`light-dark()` colours, the "Text is not SVG" footer, `[Object]` fallback labels).
+- Japanese: UAX#14 plus contextual punctuation spacing (`。（` and `」「` share one blank half; an opening bracket at line start is set flush). Headings break at phrase boundaries and are balanced; body text avoids a one- or two-character last line.
 
 ## Source layout
 
@@ -31,4 +34,4 @@ cargo build --release
 
 ## Not yet
 
-WASM components (WIT), math, tables, SVG images, PPTX, font fallback, paragraph-level line breaking and Japanese typesetting rules.
+WASM components (WIT), math, PPTX, GIF/WebP images, font fallback, justification, hanging punctuation, and spacing between Japanese and Latin text.
