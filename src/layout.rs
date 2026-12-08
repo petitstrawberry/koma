@@ -1,0 +1,430 @@
+//! Layout engine: view tree → Layout IR.
+//!
+//! One-way protocol: a parent proposes a width (and, for flexible children, a
+//! height), the child answers with its size, the parent places it. Anchor
+//! expressions exist only inside a `Canvas` and are evaluated in dependency
+//! order, so there is no solver and every layout has exactly one answer.
+//!
+//! Hidden steps still take their space, so revealing a step never moves
+//! anything else. Layout runs once per slide, not once per step.
+
+use crate::base::{Rect, Size};
+use crate::lir::{LNode, Prim};
+use crate::source::{hint_for, Diags};
+use crate::text::{self, Fonts};
+use crate::view::*;
+use std::collections::HashMap;
+
+pub struct Engine<'a> {
+    pub fonts: &'a Fonts,
+    pub diags: &'a mut Diags,
+    pub slide: usize,
+    fit: HashMap<*const Node, usize>,
+}
+
+const EPS: f32 = 0.5;
+
+impl<'a> Engine<'a> {
+    pub fn new(fonts: &'a Fonts, diags: &'a mut Diags, slide: usize) -> Engine<'a> {
+        Engine { fonts, diags, slide, fit: HashMap::new() }
+    }
+
+    // ------------------------------------------------------------------ measure
+
+    pub fn measure(&mut self, n: &Node, w: f32, h: Option<f32>) -> Size {
+        let mut w = n.frame.w.map_or(w, |fw| fw.min(w.max(fw)));
+        if let Some(m) = n.frame.max_w {
+            w = w.min(m);
+        }
+        let pad = n.boxm.pad;
+        let iw = (w - pad.h()).max(0.0);
+        let ih = n.frame.h.or(h).map(|h| (h - pad.v()).max(0.0));
+        let c = match &n.kind {
+            Kind::Text(p) => {
+                let (tw, th) = text::measure(self.fonts, p, iw);
+                Size { w: tw, h: th }
+            }
+            Kind::Shape { .. } | Kind::Connector { .. } => Size::default(),
+            Kind::Image(img) => {
+                let (pw, ph) = (img.px.0 as f32, img.px.1 as f32);
+                match (n.frame.w, n.frame.h) {
+                    (Some(fw), None) => Size { w: fw, h: fw * ph / pw },
+                    (None, Some(fh)) => Size { w: fh * pw / ph, h: fh },
+                    (Some(fw), Some(fh)) => Size { w: fw, h: fh },
+                    (None, None) => {
+                        let s = (iw / pw).min(1.0);
+                        Size { w: pw * s, h: ph * s }
+                    }
+                }
+            }
+            Kind::Stack { axis: Axis::V, gap, .. } => {
+                let sizes = self.vstack_sizes(n, iw, ih, *gap);
+                let total = sizes.iter().map(|s| s.h).sum::<f32>() + gap * (sizes.len().saturating_sub(1)) as f32;
+                Size { w: sizes.iter().map(|s| s.w).fold(0.0, f32::max), h: total }
+            }
+            Kind::Stack { axis: Axis::H, gap, .. } => {
+                let sizes = self.hstack_sizes(n, iw, *gap);
+                Size {
+                    w: sizes.iter().map(|s| s.w).sum::<f32>() + gap * (sizes.len().saturating_sub(1)) as f32,
+                    h: sizes.iter().map(|s| s.h).fold(0.0, f32::max),
+                }
+            }
+            Kind::Layer { .. } => {
+                let mut s = Size::default();
+                for c in &n.children {
+                    let cs = self.measure(c, iw, ih);
+                    s.w = s.w.max(cs.w);
+                    s.h = s.h.max(cs.h);
+                }
+                s
+            }
+            Kind::Grid { cols, gap } => {
+                let widths = grid_widths(cols, iw, *gap);
+                let mut h = 0.0;
+                for row in n.children.chunks(cols.len()) {
+                    let mut rh: f32 = 0.0;
+                    for (c, cw) in row.iter().zip(&widths) {
+                        rh = rh.max(self.measure(c, *cw, None).h);
+                    }
+                    h += rh;
+                }
+                let rows = n.children.len().div_ceil(cols.len().max(1));
+                Size { w: iw, h: h + gap * rows.saturating_sub(1) as f32 }
+            }
+            Kind::Canvas { h } => Size { w: iw, h: *h },
+            Kind::Fit { labels } => {
+                let k = self.choose_fit(n, iw, ih, labels);
+                self.measure(&n.children[k], iw, ih)
+            }
+        };
+        Size {
+            w: n.frame.w.unwrap_or(c.w + pad.h()),
+            h: n.frame.h.unwrap_or(c.h + pad.v()),
+        }
+    }
+
+    fn choose_fit(&mut self, n: &Node, iw: f32, ih: Option<f32>, labels: &[String]) -> usize {
+        let key = n as *const Node;
+        if let Some(&k) = self.fit.get(&key) {
+            return k;
+        }
+        let mut chosen = n.children.len() - 1;
+        if let Some(limit) = ih {
+            for (k, c) in n.children.iter().enumerate() {
+                if self.measure(c, iw, None).h <= limit + EPS {
+                    chosen = k;
+                    break;
+                }
+            }
+            if chosen > 0 {
+                let label = labels.get(chosen).cloned().unwrap_or_default();
+                self.diags.note(n.span, format!("slide {}: `fit` used {label} to make this content fit", self.slide));
+            }
+        } else {
+            chosen = 0;
+        }
+        self.fit.insert(key, chosen);
+        chosen
+    }
+
+    fn is_flexible(n: &Node) -> bool {
+        matches!(n.kind, Kind::Fit { .. })
+    }
+
+    fn vstack_sizes(&mut self, n: &Node, iw: f32, ih: Option<f32>, gap: f32) -> Vec<Size> {
+        let mut sizes = vec![Size::default(); n.children.len()];
+        let mut used = gap * (n.children.len().saturating_sub(1)) as f32;
+        for (i, c) in n.children.iter().enumerate() {
+            if !Self::is_flexible(c) {
+                sizes[i] = self.measure(c, iw, None);
+                used += sizes[i].h;
+            }
+        }
+        for (i, c) in n.children.iter().enumerate() {
+            if Self::is_flexible(c) {
+                sizes[i] = self.measure(c, iw, ih.map(|h| (h - used).max(0.0)));
+            }
+        }
+        sizes
+    }
+
+    /// All children but the last take their natural width; the last takes the rest.
+    fn hstack_sizes(&mut self, n: &Node, iw: f32, gap: f32) -> Vec<Size> {
+        let mut sizes = Vec::new();
+        let mut used = 0.0;
+        let last = n.children.len().saturating_sub(1);
+        for (i, c) in n.children.iter().enumerate() {
+            let avail = if i == last { (iw - used).max(0.0) } else { iw };
+            let s = self.measure(c, avail, None);
+            used += s.w + gap;
+            sizes.push(s);
+        }
+        sizes
+    }
+
+    // -------------------------------------------------------------------- place
+
+    pub fn place(&mut self, n: &Node, r: Rect) -> LNode {
+        let mut out = LNode {
+            key: n.key.clone(),
+            role: n.role,
+            span: n.span,
+            rect: r,
+            op: n.op.clone(),
+            prims: Vec::new(),
+            children: Vec::new(),
+            text: None,
+        };
+        let b = &n.boxm;
+        if b.fill.is_some() || b.stroke.is_some() {
+            out.prims.push(match n.kind {
+                Kind::Shape { ellipse: true } => Prim::Ellipse { r, fill: b.fill, stroke: b.stroke },
+                _ => Prim::Rect { r, fill: b.fill, stroke: b.stroke, radius: b.radius },
+            });
+        }
+        let inner = r.inset(b.pad);
+        match &n.kind {
+            Kind::Text(p) => {
+                let (prims, lay) = text::paint(self.fonts, p, inner);
+                out.prims.extend(prims);
+                out.text = Some(p.runs.iter().map(|r| r.text.as_str()).collect());
+                if lay.overflow > EPS {
+                    let d = self.diags.error(
+                        n.span,
+                        if n.role == Role::CodeLine {
+                            format!("slide {}: this code line is {:.0}px wider than the code block", self.slide, lay.overflow)
+                        } else {
+                            format!("slide {}: a word here is {:.0}px wider than its box and had to be broken", self.slide, lay.overflow)
+                        },
+                    );
+                    if n.role == Role::CodeLine {
+                        d.hint("code is never wrapped; shorten the line, or lower the size with `size=0.8` on the code block");
+                    }
+                }
+                if !lay.missing.is_empty() {
+                    let chars: String = lay.missing.iter().collect();
+                    self.diags.warn(n.span, format!("slide {}: no glyph for `{chars}` in the deck fonts", self.slide));
+                }
+            }
+            Kind::Shape { .. } => {}
+            Kind::Image(img) => out.prims.push(Prim::Image { r: inner, img: img.clone() }),
+            Kind::Stack { axis: Axis::V, gap, cross, main } => {
+                let sizes = self.vstack_sizes(n, inner.w, Some(inner.h), *gap);
+                let total = sizes.iter().map(|s| s.h).sum::<f32>() + gap * (sizes.len().saturating_sub(1)) as f32;
+                let mut y = match main {
+                    Align::Center => inner.y + ((inner.h - total) / 2.0).max(0.0),
+                    Align::End => inner.y + (inner.h - total).max(0.0),
+                    _ => inner.y,
+                };
+                let mut reported = false;
+                for (c, s) in n.children.iter().zip(&sizes) {
+                    let (x, w) = cross_place(*cross, inner.x, inner.w, s.w);
+                    let cr = Rect::new(x, y, w, s.h);
+                    if !reported && cr.bottom() > inner.bottom() + EPS {
+                        reported = true;
+                        self.diags
+                            .error(c.span.or(n.span), format!("slide {}: content is {:.0}px taller than the space available; it overflows from here", self.slide, total - inner.h))
+                            .hint("split the slide or shorten it; wrapping the content in `::: fit` lets it shrink");
+                    }
+                    out.children.push(self.place(c, cr));
+                    y += s.h + gap;
+                }
+            }
+            Kind::Stack { axis: Axis::H, gap, cross, .. } => {
+                let sizes = self.hstack_sizes(n, inner.w, *gap);
+                let mut x = inner.x;
+                let row_h = sizes.iter().map(|s| s.h).fold(0.0, f32::max);
+                let last = sizes.len().saturating_sub(1);
+                for (i, (c, s)) in n.children.iter().zip(&sizes).enumerate() {
+                    let (y, h) = cross_place(*cross, inner.y, row_h, s.h);
+                    let w = if i == last { (inner.right() - x).max(s.w) } else { s.w };
+                    out.children.push(self.place(c, Rect::new(x, y, w, h)));
+                    x += s.w + gap;
+                }
+            }
+            Kind::Layer { h, v } => {
+                for c in &n.children {
+                    let s = self.measure(c, inner.w, Some(inner.h));
+                    let (x, w) = cross_place(*h, inner.x, inner.w, s.w);
+                    let (y, hh) = cross_place(*v, inner.y, inner.h, s.h);
+                    out.children.push(self.place(c, Rect::new(x, y, w, hh)));
+                }
+            }
+            Kind::Grid { cols, gap } => {
+                let widths = grid_widths(cols, inner.w, *gap);
+                let mut y = inner.y;
+                for row in n.children.chunks(cols.len()) {
+                    let mut rh: f32 = 0.0;
+                    for (c, cw) in row.iter().zip(&widths) {
+                        rh = rh.max(self.measure(c, *cw, None).h);
+                    }
+                    let mut x = inner.x;
+                    for (c, cw) in row.iter().zip(&widths) {
+                        out.children.push(self.place(c, Rect::new(x, y, *cw, rh)));
+                        x += cw + gap;
+                    }
+                    y += rh + gap;
+                }
+            }
+            Kind::Canvas { .. } => self.place_canvas(n, inner, &mut out),
+            Kind::Fit { labels } => {
+                let k = self.choose_fit(n, inner.w, Some(inner.h), labels);
+                out.children.push(self.place(&n.children[k], inner));
+            }
+            Kind::Connector { .. } => {}
+        }
+        out
+    }
+
+    fn place_canvas(&mut self, n: &Node, inner: Rect, out: &mut LNode) {
+        let keys: Vec<&str> = n.children.iter().filter_map(|c| c.key.as_deref()).collect();
+        let mut local: HashMap<String, Rect> = HashMap::new();
+        let mut placed: Vec<Option<Rect>> = vec![None; n.children.len()];
+        let sizes: Vec<Size> = n.children.iter().map(|c| self.measure(c, inner.w, None)).collect();
+
+        // Unknown references are reported once, up front.
+        let mut broken = vec![false; n.children.len()];
+        for (i, c) in n.children.iter().enumerate() {
+            let mut check = |k: &str, span| {
+                if !keys.contains(&k) {
+                    broken[i] = true;
+                    self.diags.error(span, format!("slide {}: no element `#{k}` in this canvas", self.slide)).hint(hint_for(k, &keys));
+                }
+            };
+            if let Some(p) = &c.place {
+                for e in [&p.x, &p.y] {
+                    for d in e.deps() {
+                        check(d, e.span.or(c.span));
+                    }
+                }
+            }
+            if let Kind::Connector { from, to, .. } = &c.kind {
+                check(&from.key, from.span.or(c.span));
+                check(&to.key, to.span.or(c.span));
+            }
+        }
+
+        // Evaluate positions in dependency order.
+        loop {
+            let mut progress = false;
+            for (i, c) in n.children.iter().enumerate() {
+                if placed[i].is_some() || broken[i] || matches!(c.kind, Kind::Connector { .. }) {
+                    continue;
+                }
+                let p = c.place.clone().unwrap_or(Place { x: Expr::num(0.0), y: Expr::num(0.0), origin: (Edge::Left, Edge::Top) });
+                let (Some(x), Some(y)) = (eval(&p.x, &local), eval(&p.y, &local)) else { continue };
+                let s = sizes[i];
+                let x = match p.origin.0 {
+                    Edge::Cx => x - s.w / 2.0,
+                    Edge::Right => x - s.w,
+                    _ => x,
+                };
+                let y = match p.origin.1 {
+                    Edge::Cy => y - s.h / 2.0,
+                    Edge::Bottom => y - s.h,
+                    _ => y,
+                };
+                let r = Rect::new(x, y, s.w, s.h);
+                if let Some(k) = &c.key {
+                    local.insert(k.clone(), r);
+                }
+                placed[i] = Some(r);
+                progress = true;
+            }
+            if !progress {
+                break;
+            }
+        }
+        for (i, c) in n.children.iter().enumerate() {
+            if placed[i].is_none() && !broken[i] && !matches!(c.kind, Kind::Connector { .. }) {
+                self.diags
+                    .error(c.span, format!("slide {}: the position of this element depends on itself", self.slide))
+                    .hint("anchor expressions must form a chain that starts at a number");
+            }
+        }
+
+        let bounds = Rect::new(0.0, 0.0, inner.w, inner.h);
+        for (i, c) in n.children.iter().enumerate() {
+            match &c.kind {
+                Kind::Connector { from, to, color, width, head } => {
+                    let (Some(a), Some(b)) = (local.get(&from.key), local.get(&to.key)) else { continue };
+                    let pa = point(a, from.edge);
+                    let pb = point(b, to.edge);
+                    let (ax, ay) = (inner.x + pa.0, inner.y + pa.1);
+                    let (bx, by) = (inner.x + pb.0, inner.y + pb.1);
+                    let mut ln = self.place(c, Rect::new(ax.min(bx), ay.min(by), (ax - bx).abs(), (ay - by).abs()));
+                    let len = ((bx - ax).powi(2) + (by - ay).powi(2)).sqrt().max(1e-3);
+                    let (ux, uy) = ((bx - ax) / len, (by - ay) / len);
+                    let hl = if *head { width * 4.5 } else { 0.0 };
+                    ln.prims.push(Prim::Line { a: (ax, ay), b: (bx - ux * hl * 0.8, by - uy * hl * 0.8), color: *color, width: *width });
+                    if *head {
+                        let (px, py) = (-uy, ux);
+                        let hw = width * 2.6;
+                        ln.prims.push(Prim::Poly {
+                            pts: vec![(bx, by), (bx - ux * hl + px * hw, by - uy * hl + py * hw), (bx - ux * hl - px * hw, by - uy * hl - py * hw)],
+                            fill: *color,
+                        });
+                    }
+                    out.children.push(ln);
+                }
+                _ => {
+                    let Some(lr) = placed[i] else { continue };
+                    let ex = lr.excess(&bounds);
+                    if ex > EPS {
+                        self.diags
+                            .error(c.span, format!("slide {}: this element sits {:.0}px outside its canvas ({:.0}×{:.0})", self.slide, ex, inner.w, inner.h))
+                            .hint("move it, or make the canvas taller with `h=`");
+                    }
+                    out.children.push(self.place(c, Rect::new(inner.x + lr.x, inner.y + lr.y, lr.w, lr.h)));
+                }
+            }
+        }
+    }
+}
+
+fn eval(e: &Expr, local: &HashMap<String, Rect>) -> Option<f32> {
+    let mut v = 0.0;
+    for (sign, t) in &e.terms {
+        v += sign
+            * match t {
+                Term::Num(n) => *n,
+                Term::Anchor(k, edge) => {
+                    let r = local.get(k)?;
+                    match edge {
+                        Edge::Left => r.x,
+                        Edge::Right => r.right(),
+                        Edge::Top => r.y,
+                        Edge::Bottom => r.bottom(),
+                        Edge::Cx => r.cx(),
+                        Edge::Cy => r.cy(),
+                    }
+                }
+            };
+    }
+    Some(v)
+}
+
+fn point(r: &Rect, e: Edge) -> (f32, f32) {
+    match e {
+        Edge::Left => (r.x, r.cy()),
+        Edge::Right => (r.right(), r.cy()),
+        Edge::Top => (r.cx(), r.y),
+        Edge::Bottom => (r.cx(), r.bottom()),
+        Edge::Cx | Edge::Cy => (r.cx(), r.cy()),
+    }
+}
+
+fn cross_place(a: Align, start: f32, avail: f32, size: f32) -> (f32, f32) {
+    match a {
+        Align::Stretch => (start, avail),
+        Align::Start => (start, size.min(avail.max(size))),
+        Align::Center => (start + (avail - size) / 2.0, size),
+        Align::End => (start + avail - size, size),
+    }
+}
+
+fn grid_widths(cols: &[f32], w: f32, gap: f32) -> Vec<f32> {
+    let total: f32 = cols.iter().sum::<f32>().max(1e-6);
+    let avail = (w - gap * (cols.len().saturating_sub(1)) as f32).max(0.0);
+    cols.iter().map(|c| avail * c / total).collect()
+}

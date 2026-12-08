@@ -1,0 +1,896 @@
+//! The standard theme: slide layouts and block components.
+//!
+//! Everything here goes through the same table that a user-supplied component
+//! would: a name, the attributes it accepts, and a function from Semantic IR to
+//! a view tree. There is no private path for built-ins.
+
+use crate::base::{Color, Edges, Size};
+use crate::sem::*;
+use crate::source::{hint_for, Diags, Span};
+use crate::text::{FontId, Para, Run, Style, TextAlign};
+use crate::view::*;
+use std::collections::HashSet;
+use std::path::PathBuf;
+use std::sync::Arc;
+
+#[derive(Clone)]
+pub struct Tokens {
+    pub canvas: Size,
+    pub bg: Color,
+    pub fg: Color,
+    pub muted: Color,
+    pub accent: Color,
+    pub code_bg: Color,
+    pub rule: Color,
+    pub mark: Color,
+    pub body: f32,
+    pub h1: f32,
+    pub h2: f32,
+    pub h3: f32,
+    pub code: f32,
+    pub small: f32,
+    pub pad: Edges,
+    pub gap: f32,
+    pub line_height: f32,
+    pub paginate: bool,
+    pub title: String,
+    pub font_regular: Option<String>,
+    pub font_bold: Option<String>,
+}
+
+impl Default for Tokens {
+    fn default() -> Tokens {
+        Tokens {
+            canvas: Size { w: 1280.0, h: 720.0 },
+            bg: Color::hex("#ffffff").unwrap(),
+            fg: Color::hex("#1c1e21").unwrap(),
+            muted: Color::hex("#686d76").unwrap(),
+            accent: Color::hex("#c8102e").unwrap(),
+            code_bg: Color::hex("#f5f4f0").unwrap(),
+            rule: Color::hex("#e3e1dc").unwrap(),
+            mark: Color::hex("#ffe58a").unwrap(),
+            body: 30.0,
+            h1: 52.0,
+            h2: 44.0,
+            h3: 34.0,
+            code: 23.0,
+            small: 18.0,
+            pad: Edges { top: 60.0, right: 80.0, bottom: 64.0, left: 80.0 },
+            gap: 26.0,
+            line_height: 1.45,
+            paginate: true,
+            title: String::new(),
+            font_regular: None,
+            font_bold: None,
+        }
+    }
+}
+
+const CONFIG_KEYS: &[&str] = &["title", "aspect", "accent", "bg", "fg", "font-size", "paginate", "font-regular", "font-bold"];
+
+pub fn tokens_from_config(deck: &Deck, diags: &mut Diags) -> Tokens {
+    let mut t = Tokens::default();
+    for e in &deck.config {
+        let bad = |diags: &mut Diags, expect: &str| {
+            diags.error(e.span, format!("`{}` expects {expect}, got `{}`", e.key, e.value));
+        };
+        match e.key.as_str() {
+            "title" => t.title = e.value.clone(),
+            "aspect" => match e.value.as_str() {
+                "16:9" => t.canvas = Size { w: 1280.0, h: 720.0 },
+                "4:3" => t.canvas = Size { w: 960.0, h: 720.0 },
+                _ => bad(diags, "`16:9` or `4:3`"),
+            },
+            "accent" | "bg" | "fg" => match Color::hex(&e.value) {
+                Some(c) => match e.key.as_str() {
+                    "accent" => t.accent = c,
+                    "bg" => t.bg = c,
+                    _ => t.fg = c,
+                },
+                None => bad(diags, "a colour like `#c8102e`"),
+            },
+            "font-size" => match e.value.parse::<f32>() {
+                Ok(v) if v > 4.0 => {
+                    let k = v / t.body;
+                    for s in [&mut t.body, &mut t.h1, &mut t.h2, &mut t.h3, &mut t.code, &mut t.small] {
+                        *s *= k;
+                    }
+                }
+                _ => bad(diags, "a size in px"),
+            },
+            "paginate" => match e.value.as_str() {
+                "true" => t.paginate = true,
+                "false" => t.paginate = false,
+                _ => bad(diags, "`true` or `false`"),
+            },
+            "font-regular" => t.font_regular = Some(e.value.clone()),
+            "font-bold" => t.font_bold = Some(e.value.clone()),
+            k => {
+                diags.error(e.span, format!("unknown deck setting `{k}`")).hint(hint_for(k, CONFIG_KEYS));
+            }
+        }
+    }
+    t
+}
+
+// ---------------------------------------------------------------------------
+
+struct LayoutDef {
+    name: &'static str,
+    accepts: &'static str,
+    build: fn(&mut Builder, &Slide) -> Node,
+}
+
+const LAYOUTS: &[LayoutDef] = &[
+    LayoutDef { name: "default", accepts: "anything; blocks are stacked top to bottom", build: |b, s| b.layout_default(s) },
+    LayoutDef { name: "title", accepts: "a heading followed by paragraphs", build: |b, s| b.layout_title(s) },
+    LayoutDef { name: "section", accepts: "a heading and at most one paragraph", build: |b, s| b.layout_section(s) },
+    LayoutDef { name: "two-col", accepts: "an optional heading, then `::: left` and `::: right`", build: |b, s| b.layout_two_col(s) },
+    LayoutDef { name: "center", accepts: "anything; blocks are centred", build: |b, s| b.layout_center(s) },
+];
+
+struct Component {
+    name: &'static str,
+    flags: &'static [&'static str],
+    keys: &'static [&'static str],
+    build: fn(&mut Builder, &Block, &[Block]) -> Node,
+}
+
+const COMPONENTS: &[Component] = &[
+    Component { name: "columns", flags: &[], keys: &["gap"], build: |b, x, c| b.c_columns(x, c) },
+    Component { name: "callout", flags: &[], keys: &["kind", "title"], build: |b, x, c| b.c_callout(x, c) },
+    Component { name: "canvas", flags: &[], keys: &["h"], build: |b, x, c| b.c_canvas(x, c) },
+    Component { name: "fit", flags: &[], keys: &[], build: |b, x, c| b.c_fit(x, c) },
+    Component { name: "stack", flags: &["center"], keys: &["gap"], build: |b, x, c| b.c_stack(x, c) },
+];
+
+const COMMON_FLAGS: &[&str] = &["step"];
+const COMMON_KEYS: &[&str] = &["step"];
+
+pub struct Builder<'a> {
+    pub t: Tokens,
+    pub diags: &'a mut Diags,
+    pub base_dir: PathBuf,
+    fg: Color,
+    scale: f32,
+    collect_ids: bool,
+    ids: HashSet<String>,
+    slide_no: usize,
+}
+
+pub struct BuiltSlide {
+    pub root: Node,
+    pub bg: Color,
+    pub layout: String,
+    pub title: Option<String>,
+}
+
+impl<'a> Builder<'a> {
+    pub fn new(t: Tokens, diags: &'a mut Diags, base_dir: PathBuf) -> Builder<'a> {
+        let fg = t.fg;
+        Builder { t, diags, base_dir, fg, scale: 1.0, collect_ids: true, ids: HashSet::new(), slide_no: 0 }
+    }
+
+    pub fn build_slide(&mut self, s: &Slide, number: usize) -> BuiltSlide {
+        self.ids.clear();
+        self.slide_no = number;
+        self.fg = self.t.fg;
+        self.scale = 1.0;
+        let sp = s.attrs.span.unwrap_or(s.span);
+        check_attrs(self.diags, &s.attrs, sp, "a slide", &["nonum"], &["bg", "ratio"]);
+        let name = s.layout.as_ref().map_or("default", |(n, _)| n.as_str());
+        let def = match LAYOUTS.iter().find(|l| l.name == name) {
+            Some(d) => d,
+            None => {
+                let names: Vec<&str> = LAYOUTS.iter().map(|l| l.name).collect();
+                let span = s.layout.as_ref().map(|l| l.1);
+                self.diags.error(span, format!("there is no slide layout `{name}`")).hint(hint_for(name, &names));
+                &LAYOUTS[0]
+            }
+        };
+        let mut bg = self.t.bg;
+        if def.name == "section" {
+            bg = self.t.accent;
+            self.fg = Color::WHITE;
+        }
+        if let Some(v) = s.attrs.get("bg") {
+            match Color::hex(v) {
+                Some(c) => bg = c,
+                None => {
+                    self.diags.error(sp, format!("`bg` expects a colour like `#203040`, got `{v}`"));
+                }
+            }
+        }
+        let content = (def.build)(self, s).pad(self.t.pad);
+        let mut root = Node::new(Role::Slide, Kind::Layer { h: Align::Stretch, v: Align::Stretch }).span(s.span);
+        root.boxm.fill = Some(bg);
+        root.children.push(content);
+        let show_num = self.t.paginate && !s.attrs.has("nonum") && def.name != "title";
+        if show_num {
+            let style = Style { font: FontId::Sans, size: self.t.small, color: if def.name == "section" { Color::WHITE } else { self.t.muted }, bg: None, underline: false };
+            let num = Node::new(Role::Decoration, Kind::Text(para(vec![Run { text: number.to_string(), style }], TextAlign::Right, 1.2)));
+            let mut corner = Node::new(Role::Decoration, Kind::Layer { h: Align::End, v: Align::End }).pad(Edges { top: 0.0, right: 40.0, bottom: 26.0, left: 0.0 });
+            corner.children.push(num);
+            root.children.push(corner);
+        }
+        let title = s.blocks.iter().find_map(|b| match &b.kind {
+            BlockKind::Heading { text, .. } => Some(plain_text(text)),
+            _ => None,
+        });
+        BuiltSlide { root, bg, layout: def.name.to_string(), title }
+    }
+
+    // ---------------------------------------------------------------- layouts
+
+    fn layout_default(&mut self, s: &Slide) -> Node {
+        let kids = self.blocks(&s.blocks);
+        Node::vstack(Role::Group, self.t.gap, kids)
+    }
+
+    fn layout_center(&mut self, s: &Slide) -> Node {
+        let kids = self.blocks(&s.blocks);
+        let mut n = Node::vstack(Role::Group, self.t.gap, kids);
+        n.kind = Kind::Stack { axis: Axis::V, gap: self.t.gap, cross: Align::Center, main: Align::Center };
+        n
+    }
+
+    fn layout_title(&mut self, s: &Slide) -> Node {
+        let mut kids = Vec::new();
+        let mut seen_heading = false;
+        for b in &s.blocks {
+            match &b.kind {
+                BlockKind::Heading { text, .. } if !seen_heading => {
+                    seen_heading = true;
+                    check_attrs(self.diags, &b.attrs, b.span, "a heading", &[], &[]);
+                    let mut bar = Node::new(Role::Decoration, Kind::Shape { ellipse: false }).fill(self.t.accent).radius(3.0);
+                    bar.frame = Frame { w: Some(96.0), h: Some(8.0), max_w: None };
+                    let mut barwrap = Node::hstack(Role::Decoration, 0.0, Align::Start, vec![bar]);
+                    barwrap.boxm.pad.bottom = 12.0;
+                    kids.push(barwrap);
+                    let style = self.style(FontId::SansBold, 68.0);
+                    kids.push(self.text_node(Role::Title, text, style, TextAlign::Left, 1.25, b));
+                }
+                BlockKind::Paragraph(text) if seen_heading => {
+                    let first_para = !kids.iter().any(|k: &Node| k.role == Role::Subtitle);
+                    let (size, color) = if first_para { (self.t.h3 * 0.95, self.fg) } else { (self.t.body * 0.9, self.t.muted) };
+                    let style = Style { color, ..self.style(FontId::Sans, size) };
+                    let mut n = self.text_node(Role::Subtitle, text, style, TextAlign::Left, 1.4, b);
+                    if first_para {
+                        n.boxm.pad.bottom = 18.0;
+                    }
+                    kids.push(n);
+                }
+                _ => self.reject(b, "title", LAYOUTS[1].accepts),
+            }
+        }
+        if !seen_heading {
+            self.diags.error(s.layout.as_ref().map(|l| l.1), "the `title` layout needs a heading");
+        }
+        let mut n = Node::vstack(Role::Group, 10.0, kids);
+        n.kind = Kind::Stack { axis: Axis::V, gap: 10.0, cross: Align::Stretch, main: Align::Center };
+        n
+    }
+
+    fn layout_section(&mut self, s: &Slide) -> Node {
+        let mut kids = Vec::new();
+        let mut paras = 0;
+        for b in &s.blocks {
+            match &b.kind {
+                BlockKind::Heading { text, .. } if kids.is_empty() => {
+                    let st = self.style(FontId::SansBold, 64.0);
+                    kids.push(self.text_node(Role::Title, text, st, TextAlign::Left, 1.25, b));
+                }
+                BlockKind::Paragraph(text) if !kids.is_empty() && paras == 0 => {
+                    paras += 1;
+                    let st = Style { color: self.fg.mix(self.t.accent, 0.25), ..self.style(FontId::Sans, self.t.h3) };
+                    kids.push(self.text_node(Role::Subtitle, text, st, TextAlign::Left, 1.4, b));
+                }
+                _ => self.reject(b, "section", LAYOUTS[2].accepts),
+            }
+        }
+        let mut n = Node::vstack(Role::Group, 16.0, kids);
+        n.kind = Kind::Stack { axis: Axis::V, gap: 16.0, cross: Align::Stretch, main: Align::Center };
+        n
+    }
+
+    fn layout_two_col(&mut self, s: &Slide) -> Node {
+        let mut heading = None;
+        let mut left = None;
+        let mut right = None;
+        for b in &s.blocks {
+            match &b.kind {
+                BlockKind::Heading { .. } if heading.is_none() && left.is_none() => heading = self.block(b),
+                BlockKind::Container { name, children, .. } if name == "left" || name == "right" => {
+                    check_attrs(self.diags, &b.attrs, b.span, "a slot", &[], &[]);
+                    let col = Node::vstack(Role::Group, self.t.gap, self.blocks(children)).span(b.span);
+                    let slot = if name == "left" { &mut left } else { &mut right };
+                    if slot.is_some() {
+                        self.diags.error(b.span, format!("`::: {name}` appears twice on this slide"));
+                    }
+                    *slot = Some(col);
+                }
+                _ => self.reject(b, "two-col", LAYOUTS[3].accepts),
+            }
+        }
+        let sp = s.layout.as_ref().map(|l| l.1);
+        for (slot, name) in [(&left, "left"), (&right, "right")] {
+            if slot.is_none() {
+                self.diags.error(sp, format!("the `two-col` layout needs a `::: {name}` block"));
+            }
+        }
+        let cols = match s.attrs.get("ratio") {
+            None => vec![1.0, 1.0],
+            Some(r) => match r.split_once(':').and_then(|(a, b)| Some((a.trim().parse::<f32>().ok()?, b.trim().parse::<f32>().ok()?))) {
+                Some((a, b)) if a > 0.0 && b > 0.0 => vec![a, b],
+                _ => {
+                    self.diags.error(s.attrs.span, format!("`ratio` expects two numbers like `3:2`, got `{r}`"));
+                    vec![1.0, 1.0]
+                }
+            },
+        };
+        let mut grid = Node::new(Role::Columns, Kind::Grid { cols, gap: 48.0 });
+        grid.children = vec![left.unwrap_or_else(empty), right.unwrap_or_else(empty)];
+        let mut kids = Vec::new();
+        kids.extend(heading);
+        kids.push(grid);
+        Node::vstack(Role::Group, self.t.gap, kids)
+    }
+
+    fn reject(&mut self, b: &Block, layout: &str, accepts: &str) {
+        self.diags
+            .error(b.span, format!("the `{layout}` layout cannot hold a {} here", b.kind.describe()))
+            .hint(format!("`{layout}` takes {accepts}; use `---` for the default layout"));
+    }
+
+    // ----------------------------------------------------------------- blocks
+
+    fn blocks(&mut self, bs: &[Block]) -> Vec<Node> {
+        bs.iter().filter_map(|b| self.block(b)).collect()
+    }
+
+    fn register_id(&mut self, attrs: &Attrs, span: Span) -> Option<String> {
+        let id = attrs.id.clone()?;
+        if self.collect_ids && !self.ids.insert(id.clone()) {
+            self.diags.error(attrs.span.unwrap_or(span), format!("`#{id}` is used twice on slide {}", self.slide_no)).hint("ids identify one element per slide; the same id on the next slide makes it morph");
+        }
+        Some(id)
+    }
+
+    fn style(&self, font: FontId, size: f32) -> Style {
+        Style { font, size: size * self.scale, color: self.fg, bg: None, underline: false }
+    }
+
+    fn text_node(&mut self, role: Role, text: &Inlines, style: Style, align: TextAlign, lh: f32, b: &Block) -> Node {
+        let runs = self.runs(text, &style);
+        let key = self.register_id(&b.attrs, b.span);
+        Node::new(role, Kind::Text(para(runs, align, lh))).span(b.span).key(key).op(appear(b.step))
+    }
+
+    fn block(&mut self, b: &Block) -> Option<Node> {
+        let t = self.t.clone();
+        let node = match &b.kind {
+            BlockKind::Heading { level, text } => {
+                check_attrs(self.diags, &b.attrs, b.span, "a heading", &[], &["align"]);
+                let size = match level {
+                    1 => t.h1,
+                    2 => t.h2,
+                    _ => t.h3,
+                };
+                let style = self.style(FontId::SansBold, size);
+                let align = self.align_attr(&b.attrs, b.span);
+                let mut n = self.text_node(Role::Heading(*level), text, style, align, 1.25, b);
+                if *level <= 2 {
+                    n.boxm.pad.bottom = 6.0;
+                }
+                n
+            }
+            BlockKind::Paragraph(text) => {
+                check_attrs(self.diags, &b.attrs, b.span, "a paragraph", &["muted", "small"], &["align", "size"]);
+                let mut size = if b.attrs.has("small") { t.body * 0.8 } else { t.body };
+                if let Some(k) = b.attrs.num("size", b.span, self.diags) {
+                    size *= k;
+                }
+                let mut style = self.style(FontId::Sans, size);
+                if b.attrs.has("muted") {
+                    style.color = t.muted;
+                }
+                let align = self.align_attr(&b.attrs, b.span);
+                self.text_node(Role::Paragraph, text, style, align, t.line_height, b)
+            }
+            BlockKind::List { ordered, items } => self.list(*ordered, items, b, 0),
+            BlockKind::Code { lang, lines, line_spans, highlights } => {
+                check_attrs(self.diags, &b.attrs, b.span, "a code block", &[], &["hl", "size"]);
+                let size = t.code * b.attrs.num("size", b.span, self.diags).unwrap_or(1.0) * self.scale;
+                let mut kids = Vec::new();
+                for (i, line) in lines.iter().enumerate() {
+                    let runs = crate::highlight::runs(lang.as_deref(), line, size, self.fg);
+                    let mut op = Vec::new();
+                    for h in highlights {
+                        op.push((h.step, if h.lines.contains(&(i + 1)) { 1.0 } else { 0.3 }));
+                    }
+                    op.sort_by_key(|x| x.0);
+                    let op = if op.is_empty() { Timeline::constant() } else { Timeline(op) };
+                    let mut p = para(runs, TextAlign::Left, 1.5);
+                    p.wrap = false;
+                    let line_span = line_spans.get(i).copied().unwrap_or(b.span);
+                    kids.push(Node::new(Role::CodeLine, Kind::Text(p)).op(op).span(line_span));
+                }
+                let key = self.register_id(&b.attrs, b.span);
+                Node::vstack(Role::Code, 0.0, kids)
+                    .pad(Edges::xy(28.0 * self.scale, 20.0 * self.scale))
+                    .fill(t.code_bg)
+                    .radius(12.0)
+                    .span(b.span)
+                    .key(key)
+                    .op(appear(b.step))
+            }
+            BlockKind::Figure { path, alt } => {
+                check_attrs(self.diags, &b.attrs, b.span, "an image", &["caption"], &["width", "height"]);
+                let img = self.load_image(path, b.span)?;
+                let mut n = Node::new(Role::Figure, Kind::Image(img)).span(b.span);
+                if let Some(w) = b.attrs.num("width", b.span, self.diags) {
+                    n.frame.w = Some(if w <= 1.0 { w * (t.canvas.w - t.pad.h()) } else { w });
+                }
+                if let Some(h) = b.attrs.num("height", b.span, self.diags) {
+                    n.frame.h = Some(h);
+                }
+                let key = self.register_id(&b.attrs, b.span);
+                if b.attrs.has("caption") && !alt.is_empty() {
+                    let st = Style { color: t.muted, ..self.style(FontId::Sans, t.small * 1.1) };
+                    let cap = Node::new(Role::Caption, Kind::Text(para(vec![Run { text: alt.clone(), style: st }], TextAlign::Center, 1.3)));
+                    let mut s = Node::vstack(Role::Figure, 10.0, vec![n, cap]).span(b.span).key(key).op(appear(b.step));
+                    s.kind = Kind::Stack { axis: Axis::V, gap: 10.0, cross: Align::Center, main: Align::Start };
+                    s
+                } else {
+                    let mut wrap = Node::new(Role::Group, Kind::Layer { h: Align::Center, v: Align::Start }).key(key).op(appear(b.step)).span(b.span);
+                    n.key = None;
+                    wrap.children.push(n);
+                    wrap
+                }
+            }
+            BlockKind::Quote(children) => {
+                check_attrs(self.diags, &b.attrs, b.span, "a quote", &[], &[]);
+                let saved = self.fg;
+                self.fg = t.muted;
+                let inner = Node::vstack(Role::Group, t.gap * 0.6, self.blocks(children));
+                self.fg = saved;
+                let mut bar = Node::new(Role::Decoration, Kind::Shape { ellipse: false }).fill(t.accent).radius(2.0);
+                bar.frame.w = Some(5.0);
+                Node::hstack(Role::Quote, 24.0, Align::Stretch, vec![bar, inner]).span(b.span).op(appear(b.step))
+            }
+            BlockKind::Rule => {
+                let mut n = Node::new(Role::Decoration, Kind::Shape { ellipse: false }).fill(t.rule).span(b.span);
+                n.frame.h = Some(2.0);
+                n
+            }
+            BlockKind::Container { name, name_span, children } => {
+                match COMPONENTS.iter().find(|c| c.name == name) {
+                    Some(c) => {
+                        check_attrs(self.diags, &b.attrs, b.span, &format!("`{name}`"), c.flags, c.keys);
+                        let n = (c.build)(self, b, children);
+                        let key = self.register_id(&b.attrs, b.span);
+                        n.span(b.span).key(key).op(appear(b.step))
+                    }
+                    None => {
+                        let d = match name.as_str() {
+                            "left" | "right" => self.diags.error(*name_span, format!("`::: {name}` is a slot of the `two-col` layout")).hint("start the slide with `--- two-col`"),
+                            "col" => self.diags.error(*name_span, "`::: col` belongs inside `::: columns`"),
+                            "notes" => self.diags.error(*name_span, "`::: notes` must be at the top level of a slide"),
+                            _ => {
+                                let names: Vec<&str> = COMPONENTS.iter().map(|c| c.name).collect();
+                                self.diags.error(*name_span, format!("there is no component `{name}`")).hint(hint_for(name, &names))
+                            }
+                        };
+                        let _ = d;
+                        return None;
+                    }
+                }
+            }
+            BlockKind::Leaf { name, name_span, .. } => {
+                self.diags.error(*name_span, format!("`:: {name}` can only be used inside `::: canvas`"));
+                return None;
+            }
+        };
+        Some(node)
+    }
+
+    fn align_attr(&mut self, a: &Attrs, span: Span) -> TextAlign {
+        match a.get("align") {
+            None | Some("left") => TextAlign::Left,
+            Some("center") => TextAlign::Center,
+            Some("right") => TextAlign::Right,
+            Some(v) => {
+                self.diags.error(a.span.unwrap_or(span), format!("`align` expects left, center or right, got `{v}`"));
+                TextAlign::Left
+            }
+        }
+    }
+
+    fn list(&mut self, ordered: bool, items: &[ListItem], b: &Block, depth: usize) -> Node {
+        let t = self.t.clone();
+        let size = if depth == 0 { t.body } else { t.body * 0.88 };
+        let mut kids = Vec::new();
+        for (i, it) in items.iter().enumerate() {
+            check_attrs(self.diags, &it.attrs, it.span, "a list item", &[], &[]);
+            let marker_text = if ordered { format!("{}.", i + 1) } else { if depth == 0 { "●".into() } else { "–".into() } };
+            let mstyle = Style { color: t.accent, ..self.style(if ordered { FontId::SansBold } else { FontId::Sans }, if ordered { size } else { size * 0.5 }) };
+            let mut marker = Node::new(Role::Marker, Kind::Text(para(vec![Run { text: marker_text, style: mstyle }], TextAlign::Right, if ordered { t.line_height } else { t.line_height * 2.0 })));
+            marker.frame.w = Some(if ordered { size * 1.3 } else { size * 0.75 });
+            let style = self.style(FontId::Sans, size);
+            let runs = self.runs(&it.content, &style);
+            let mut body = vec![Node::new(Role::Paragraph, Kind::Text(para(runs, TextAlign::Left, t.line_height))).span(it.span)];
+            for c in &it.children {
+                let n = match &c.kind {
+                    BlockKind::List { ordered, items } => self.list(*ordered, items, c, depth + 1),
+                    _ => match self.block(c) {
+                        Some(n) => n,
+                        None => continue,
+                    },
+                };
+                body.push(n);
+            }
+            let content = Node::vstack(Role::Group, size * 0.25, body);
+            let key = self.register_id(&it.attrs, it.span);
+            kids.push(Node::hstack(Role::ListItem, size * 0.5, Align::Start, vec![marker, content]).span(it.span).key(key).op(appear(it.step)));
+        }
+        let key = self.register_id(&b.attrs, b.span);
+        Node::vstack(Role::List, size * 0.32, kids).span(b.span).key(key).op(appear(b.step))
+    }
+
+    fn load_image(&mut self, path: &str, span: Span) -> Option<Arc<ImageData>> {
+        let full = self.base_dir.join(path);
+        let bytes = match std::fs::read(&full) {
+            Ok(b) => b,
+            Err(e) => {
+                self.diags.error(span, format!("cannot read image `{path}`: {e}"));
+                return None;
+            }
+        };
+        let format = match imagesize::image_type(&bytes) {
+            Ok(imagesize::ImageType::Png) => ImageFormat::Png,
+            Ok(imagesize::ImageType::Jpeg) => ImageFormat::Jpeg,
+            _ => {
+                self.diags.error(span, format!("`{path}` is not a PNG or JPEG image")).hint("other formats are not supported yet; convert the image to PNG");
+                return None;
+            }
+        };
+        let dim = imagesize::blob_size(&bytes).ok()?;
+        Some(Arc::new(ImageData { bytes: Arc::new(bytes), format, px: (dim.width as u32, dim.height as u32) }))
+    }
+
+    // -------------------------------------------------------------- inlines
+
+    fn runs(&mut self, inl: &Inlines, base: &Style) -> Vec<Run> {
+        let mut out = Vec::new();
+        self.runs_into(inl, base, &mut out);
+        out
+    }
+
+    fn runs_into(&mut self, inl: &Inlines, st: &Style, out: &mut Vec<Run>) {
+        for i in inl {
+            match i {
+                Inline::Text(t) => out.push(Run { text: t.clone(), style: st.clone() }),
+                Inline::Strong(c) => {
+                    let s = Style { font: bold(st.font), ..st.clone() };
+                    self.runs_into(c, &s, out);
+                }
+                Inline::Emph(c) => {
+                    // CJK fonts have no italics; emphasis is colour.
+                    let s = Style { color: self.t.accent, ..st.clone() };
+                    self.runs_into(c, &s, out);
+                }
+                Inline::Code(t) => {
+                    let bg = if self.fg == Color::WHITE { None } else { Some(self.t.code_bg.mix(self.t.rule, 0.6)) };
+                    out.push(Run { text: t.clone(), style: Style { font: FontId::Mono, size: st.size * 0.88, bg, ..st.clone() } });
+                }
+                Inline::Link(c, _) => {
+                    let s = Style { color: self.t.accent, underline: true, ..st.clone() };
+                    self.runs_into(c, &s, out);
+                }
+                Inline::Span(c, attrs) => {
+                    check_attrs(self.diags, attrs, attrs.span.unwrap_or_default(), "a text span", &["mark", "accent", "muted", "bold"], &["color"]);
+                    let mut s = st.clone();
+                    if attrs.has("mark") {
+                        s.bg = Some(self.t.mark);
+                    }
+                    if attrs.has("accent") {
+                        s.color = self.t.accent;
+                    }
+                    if attrs.has("muted") {
+                        s.color = self.t.muted;
+                    }
+                    if attrs.has("bold") {
+                        s.font = bold(s.font);
+                    }
+                    if let Some(c) = attrs.get("color") {
+                        match Color::hex(c) {
+                            Some(c) => s.color = c,
+                            None => {
+                                self.diags.error(attrs.span, format!("`color` expects a colour like `#336699`, got `{c}`"));
+                            }
+                        }
+                    }
+                    self.runs_into(c, &s, out);
+                }
+            }
+        }
+    }
+
+    // ----------------------------------------------------------- components
+
+    fn c_columns(&mut self, b: &Block, children: &[Block]) -> Node {
+        let mut weights = Vec::new();
+        let mut cols = Vec::new();
+        for c in children {
+            match &c.kind {
+                BlockKind::Container { name, children: inner, .. } if name == "col" => {
+                    check_attrs(self.diags, &c.attrs, c.span, "`col`", &[], &["w"]);
+                    weights.push(c.attrs.num("w", c.span, self.diags).unwrap_or(1.0).max(0.01));
+                    let kids = self.blocks(inner);
+                    cols.push(Node::vstack(Role::Group, self.t.gap, kids).span(c.span).op(appear(c.step)));
+                }
+                _ => {
+                    self.diags.error(c.span, format!("`::: columns` holds only `::: col` blocks, not a {}", c.kind.describe()));
+                }
+            }
+        }
+        if cols.is_empty() {
+            self.diags.error(b.span, "`::: columns` needs at least one `::: col`");
+            return empty();
+        }
+        let gap = b.attrs.num("gap", b.span, self.diags).unwrap_or(40.0);
+        let mut g = Node::new(Role::Columns, Kind::Grid { cols: weights, gap });
+        g.children = cols;
+        g
+    }
+
+    fn c_stack(&mut self, b: &Block, children: &[Block]) -> Node {
+        let gap = b.attrs.num("gap", b.span, self.diags).unwrap_or(self.t.gap);
+        let mut n = Node::vstack(Role::Group, gap, self.blocks(children));
+        if b.attrs.has("center") {
+            n.kind = Kind::Stack { axis: Axis::V, gap, cross: Align::Center, main: Align::Start };
+        }
+        n
+    }
+
+    fn c_callout(&mut self, b: &Block, children: &[Block]) -> Node {
+        let (color, label) = match b.attrs.get("kind").unwrap_or("note") {
+            "note" => (Color::hex("#2f6fde").unwrap(), "Note"),
+            "tip" => (Color::hex("#1f8a4c").unwrap(), "Tip"),
+            "warn" => (Color::hex("#b86e00").unwrap(), "Warning"),
+            k => {
+                self.diags.error(b.attrs.span, format!("`kind` expects note, tip or warn, got `{k}`"));
+                (self.t.accent, "Note")
+            }
+        };
+        let title = b.attrs.get("title").unwrap_or(label).to_string();
+        let st = Style { color, ..self.style(FontId::SansBold, self.t.body * 0.8) };
+        let head = Node::new(Role::Label, Kind::Text(para(vec![Run { text: title, style: st }], TextAlign::Left, 1.3)));
+        let saved = self.t.body;
+        self.t.body *= 0.92;
+        let mut kids = vec![head];
+        kids.extend(self.blocks(children));
+        self.t.body = saved;
+        let inner = Node::vstack(Role::Group, 10.0, kids);
+        let mut bar = Node::new(Role::Decoration, Kind::Shape { ellipse: false }).fill(color).radius(2.0);
+        bar.frame.w = Some(5.0);
+        Node::hstack(Role::Callout, 22.0, Align::Stretch, vec![bar, inner])
+            .fill(color.mix(Color::WHITE, 0.92))
+            .radius(10.0)
+            .pad(Edges { top: 18.0, right: 26.0, bottom: 18.0, left: 0.0 })
+    }
+
+    fn c_fit(&mut self, _b: &Block, children: &[Block]) -> Node {
+        let scales = [1.0, 0.9, 0.8, 0.7, 0.6];
+        let saved = (self.scale, self.collect_ids);
+        let mut cands = Vec::new();
+        for (i, s) in scales.iter().enumerate() {
+            self.scale = saved.0 * s;
+            self.collect_ids = saved.1 && i == 0;
+            let saved_t = self.t.clone();
+            for v in [&mut self.t.body, &mut self.t.h1, &mut self.t.h2, &mut self.t.h3, &mut self.t.gap] {
+                *v *= s;
+            }
+            let kids = self.blocks(children);
+            self.t = saved_t;
+            cands.push(Node::vstack(Role::Group, self.t.gap * s, kids));
+        }
+        (self.scale, self.collect_ids) = saved;
+        let mut n = Node::new(Role::Group, Kind::Fit { labels: scales.iter().map(|s| format!("{:.0}% size", s * 100.0)).collect() });
+        n.children = cands;
+        n
+    }
+
+    fn c_canvas(&mut self, b: &Block, children: &[Block]) -> Node {
+        let h = b.attrs.num("h", b.span, self.diags).unwrap_or(320.0);
+        let mut n = Node::new(Role::Diagram, Kind::Canvas { h });
+        for c in children {
+            let BlockKind::Leaf { name, name_span, text } = &c.kind else {
+                self.diags.error(c.span, format!("`::: canvas` holds `:: box`, `:: arrow` and `:: text`, not a {}", c.kind.describe()));
+                continue;
+            };
+            let key = self.register_id(&c.attrs, c.span);
+            let node = match name.as_str() {
+                "box" => {
+                    check_attrs(self.diags, &c.attrs, c.span, "`box`", &["accent", "muted", "ghost", "round"], &["x", "y", "w", "h", "origin", "size"]);
+                    let (fill, stroke, fg) = if c.attrs.has("accent") {
+                        (Some(self.t.accent), None, Color::WHITE)
+                    } else if c.attrs.has("muted") {
+                        (Some(self.t.code_bg), Some((self.t.rule, 2.0)), self.t.muted)
+                    } else if c.attrs.has("ghost") {
+                        (None, Some((self.t.muted, 2.0)), self.t.muted)
+                    } else {
+                        (Some(self.t.bg), Some((self.fg, 2.0)), self.fg)
+                    };
+                    let k = c.attrs.num("size", c.span, self.diags).unwrap_or(1.0);
+                    let st = Style { color: fg, ..self.style(FontId::SansBold, self.t.body * 0.8 * k) };
+                    let runs = self.runs(text, &st);
+                    let label = Node::new(Role::Label, Kind::Text(para(runs, TextAlign::Center, 1.3)));
+                    let mut bx = Node::new(Role::DiagramNode, Kind::Layer { h: Align::Center, v: Align::Center }).pad(Edges::xy(24.0, 14.0));
+                    bx.boxm.fill = fill;
+                    bx.boxm.stroke = stroke;
+                    bx.boxm.radius = if c.attrs.has("round") { 999.0 } else { 10.0 };
+                    bx.children.push(label);
+                    bx.frame.w = c.attrs.num("w", c.span, self.diags);
+                    bx.frame.h = c.attrs.num("h", c.span, self.diags);
+                    bx.place = Some(self.place_attr(&c.attrs, c.span));
+                    bx
+                }
+                "text" => {
+                    check_attrs(self.diags, &c.attrs, c.span, "`text`", &["muted", "accent"], &["x", "y", "origin", "size", "w"]);
+                    let k = c.attrs.num("size", c.span, self.diags).unwrap_or(0.8);
+                    let mut st = self.style(FontId::Sans, self.t.body * k);
+                    if c.attrs.has("muted") {
+                        st.color = self.t.muted;
+                    }
+                    if c.attrs.has("accent") {
+                        st.color = self.t.accent;
+                    }
+                    let runs = self.runs(text, &st);
+                    let mut tn = Node::new(Role::Label, Kind::Text(para(runs, TextAlign::Left, 1.3)));
+                    tn.frame.w = c.attrs.num("w", c.span, self.diags);
+                    tn.place = Some(self.place_attr(&c.attrs, c.span));
+                    tn
+                }
+                "arrow" | "line" => {
+                    check_attrs(self.diags, &c.attrs, c.span, &format!("`{name}`"), &["accent", "muted"], &["from", "to", "width"]);
+                    let from = self.point_attr(&c.attrs, "from", c.span);
+                    let to = self.point_attr(&c.attrs, "to", c.span);
+                    let (Some(from), Some(to)) = (from, to) else { continue };
+                    let color = if c.attrs.has("accent") { self.t.accent } else if c.attrs.has("muted") { self.t.muted } else { self.fg };
+                    let width = c.attrs.num("width", c.span, self.diags).unwrap_or(2.5);
+                    Node::new(Role::Connector, Kind::Connector { from, to, color, width, head: name == "arrow" })
+                }
+                _ => {
+                    self.diags.error(*name_span, format!("there is no canvas element `{name}`")).hint(hint_for(name, &["box", "text", "arrow", "line"]));
+                    continue;
+                }
+            };
+            n.children.push(node.span(c.span).key(key).op(appear(c.step)));
+        }
+        n
+    }
+
+    fn place_attr(&mut self, a: &Attrs, span: Span) -> Place {
+        let sp = a.span.unwrap_or(span);
+        let x = a.get("x").map(|v| self.expr(v, sp, true)).unwrap_or(Expr::num(0.0));
+        let y = a.get("y").map(|v| self.expr(v, sp, false)).unwrap_or(Expr::num(0.0));
+        let origin = match a.get("origin") {
+            None | Some("top-left") => (Edge::Left, Edge::Top),
+            Some("center") => (Edge::Cx, Edge::Cy),
+            Some("top") => (Edge::Cx, Edge::Top),
+            Some("left") => (Edge::Left, Edge::Cy),
+            Some(v) => {
+                self.diags.error(sp, format!("`origin` expects top-left, top, left or center, got `{v}`"));
+                (Edge::Left, Edge::Top)
+            }
+        };
+        Place { x, y, origin }
+    }
+
+    fn point_attr(&mut self, a: &Attrs, key: &str, span: Span) -> Option<PointRef> {
+        let sp = a.span.unwrap_or(span);
+        let Some(v) = a.get(key) else {
+            self.diags.error(sp, format!("`{key}=` is required, e.g. `{key}=#box.right`"));
+            return None;
+        };
+        let parsed = v.strip_prefix('#').and_then(|r| r.split_once('.')).and_then(|(id, e)| Some((id.to_string(), Edge::parse(e)?)));
+        match parsed {
+            Some((id, edge)) => Some(PointRef { key: id, edge, span: Some(sp) }),
+            None => {
+                self.diags.error(sp, format!("`{key}` expects `#id.edge`, got `{v}`")).hint("edges are left, right, top, bottom, center");
+                None
+            }
+        }
+    }
+
+    /// `120`, `#vmm.right + 40`, `#a.cy - #b.top + 8`
+    fn expr(&mut self, s: &str, span: Span, horizontal: bool) -> Expr {
+        let mut terms = Vec::new();
+        let mut sign = 1.0;
+        let toks = s.replace('+', " + ").replace('-', " - ");
+        let mut expect_term = true;
+        for tok in toks.split_whitespace() {
+            match tok {
+                "+" if !expect_term => {
+                    sign = 1.0;
+                    expect_term = true;
+                }
+                "-" => {
+                    sign = if expect_term { -sign } else { -1.0 };
+                    expect_term = true;
+                }
+                t if expect_term => {
+                    if let Ok(n) = t.parse::<f32>() {
+                        terms.push((sign, Term::Num(n)));
+                    } else if let Some((id, e)) = t.strip_prefix('#').and_then(|r| r.split_once('.')) {
+                        match Edge::parse(e) {
+                            Some(edge) if edge.horizontal() == horizontal || matches!(edge, Edge::Cx | Edge::Cy) => {
+                                let edge = match (edge, horizontal) {
+                                    (Edge::Cx | Edge::Cy, true) => Edge::Cx,
+                                    (Edge::Cx | Edge::Cy, false) => Edge::Cy,
+                                    (e, _) => e,
+                                };
+                                terms.push((sign, Term::Anchor(id.to_string(), edge)));
+                            }
+                            Some(_) => {
+                                let axis = if horizontal { "x" } else { "y" };
+                                self.diags.error(span, format!("`#{id}.{e}` is not a position on the {axis} axis")).hint(if horizontal { "use left, right or center for x" } else { "use top, bottom or center for y" });
+                            }
+                            None => {
+                                self.diags.error(span, format!("unknown edge `{e}`")).hint(hint_for(e, &["left", "right", "top", "bottom", "center"]));
+                            }
+                        }
+                    } else {
+                        self.diags.error(span, format!("`{t}` is neither a number nor `#id.edge`"));
+                    }
+                    sign = 1.0;
+                    expect_term = false;
+                }
+                _ => {
+                    self.diags.error(span, format!("cannot read the position `{s}`")).hint("positions are sums like `#a.right + 40`");
+                    break;
+                }
+            }
+        }
+        if terms.is_empty() {
+            terms.push((1.0, Term::Num(0.0)));
+        }
+        Expr { terms, span: Some(span) }
+    }
+}
+
+fn bold(f: FontId) -> FontId {
+    match f {
+        FontId::Sans | FontId::SansBold => FontId::SansBold,
+        FontId::Mono | FontId::MonoBold => FontId::MonoBold,
+    }
+}
+
+fn empty() -> Node {
+    Node::vstack(Role::Group, 0.0, vec![])
+}
+
+pub fn para(runs: Vec<Run>, align: TextAlign, line_height: f32) -> Para {
+    Para { runs, align, line_height, wrap: true }
+}
+
+fn appear(step: Option<u32>) -> Timeline {
+    Timeline::appear_at(step.unwrap_or(0))
+}
+
+pub fn check_attrs(diags: &mut Diags, a: &Attrs, span: Span, what: &str, flags: &[&str], keys: &[&str]) {
+    let sp = a.span.unwrap_or(span);
+    let all_flags: Vec<&str> = COMMON_FLAGS.iter().chain(flags).copied().collect();
+    let all_keys: Vec<&str> = COMMON_KEYS.iter().chain(keys).copied().collect();
+    for f in &a.flags {
+        if !all_flags.contains(&f.as_str()) {
+            diags.error(sp, format!("{what} has no flag `.{f}`")).hint(hint_for(f, &all_flags));
+        }
+    }
+    for (k, _) in &a.kv {
+        if !all_keys.contains(&k.as_str()) {
+            diags.error(sp, format!("{what} has no attribute `{k}`")).hint(hint_for(k, &all_keys));
+        }
+    }
+}
