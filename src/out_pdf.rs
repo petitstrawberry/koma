@@ -20,7 +20,7 @@ use krilla::outline::{Outline, OutlineNode};
 use krilla::page::PageSettings;
 use krilla::paint::{Fill, Stroke};
 use krilla::surface::Surface;
-use krilla::tagging::{Artifact, ArtifactType, ContentTag, ListNumbering, Node as TNode, SpanTag, Tag, TagGroup, TagKind, TagTree};
+use krilla::tagging::{Artifact, TableHeaderScope, ArtifactType, ContentTag, ListNumbering, Node as TNode, SpanTag, Tag, TagGroup, TagKind, TagTree};
 use krilla::text::{Font, GlyphId, KrillaGlyph};
 use krilla::Document;
 use std::num::NonZeroU16;
@@ -171,6 +171,10 @@ fn map_role(n: &LNode) -> Map {
         Role::ListItem => Map::Group(Tag::LI.into()),
         Role::Marker => Map::Group(Tag::Lbl.into()),
         Role::Code => Map::Group(Tag::Code.into()),
+        Role::Table => Map::Group(Tag::Table.into()),
+        Role::TableHead | Role::TableRow => Map::Group(Tag::TR.into()),
+        Role::TableHeaderCell => Map::Group(Tag::TH(TableHeaderScope::Column).into()),
+        Role::TableCell => Map::Group(Tag::TD.into()),
         Role::Quote => Map::Group(Tag::BlockQuote.into()),
         Role::Callout => Map::Group(Tag::Note.into()),
         Role::Figure | Role::Diagram => Map::Group(Tag::Figure(Some(alt_text(n))).into()),

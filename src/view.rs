@@ -26,6 +26,11 @@ pub enum Role {
     Quote,
     Callout,
     Columns,
+    Table,
+    TableHead,
+    TableRow,
+    TableHeaderCell,
+    TableCell,
     Diagram,
     DiagramNode,
     Connector,
@@ -196,6 +201,10 @@ pub enum Kind {
     Stack { axis: Axis, gap: f32, cross: Align, main: Align },
     Layer { h: Align, v: Align },
     Grid { cols: Vec<f32>, gap: f32 },
+    /// Children are rows; each row's children are its cells. Column widths
+    /// come from the cells' intrinsic widths. `rule` is drawn under each row
+    /// (the header's is `head_rule`), so a row hidden by a step hides its rule.
+    Table { cols: usize, stretch: bool, rule: Option<(Color, f32)>, head_rule: Option<(Color, f32)> },
     /// Local coordinate system; children are placed by anchor expressions.
     Canvas { h: f32 },
     /// Candidates tried in order; the first that fits the proposed height wins.

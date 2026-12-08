@@ -292,6 +292,30 @@ pub fn layout_para(fonts: &Fonts, para: &Para, max_w: f32) -> ParaLayout {
     ParaLayout { width: natural.min(max_w), height: y, natural_width: natural, lines: out, overflow: overflow.max(0.0), missing: sh.missing }
 }
 
+/// (min-content, max-content) widths: the widest piece that cannot be broken,
+/// and the width of the text set on lines broken only where it must be.
+pub fn intrinsic(fonts: &Fonts, para: &Para) -> (f32, f32) {
+    let max = layout_para(fonts, para, f32::INFINITY).natural_width;
+    if !para.wrap {
+        return (max, max);
+    }
+    let sh = shape(fonts, para);
+    let g = &sh.glyphs;
+    let mut min: f32 = 0.0;
+    let mut gi = 0;
+    for (bpos, _) in linebreaks(&sh.text) {
+        let mut w = 0.0;
+        let mut trail = 0.0;
+        while gi < g.len() && g[gi].cluster < bpos {
+            w += g[gi].adv;
+            trail = if g[gi].space { trail + g[gi].adv } else { 0.0 };
+            gi += 1;
+        }
+        min = min.max(w - trail);
+    }
+    (min.min(max), max)
+}
+
 /// Measure only.
 pub fn measure(fonts: &Fonts, para: &Para, max_w: f32) -> (f32, f32) {
     let l = layout_para(fonts, para, max_w);

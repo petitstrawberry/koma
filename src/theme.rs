@@ -454,6 +454,7 @@ impl<'a> Builder<'a> {
                     wrap
                 }
             }
+            BlockKind::Table { aligns, rows } => self.table(aligns, rows, b),
             BlockKind::Quote(children) => {
                 check_attrs(self.diags, &b.attrs, b.span, "a quote", &[], &[]);
                 let saved = self.fg;
@@ -544,6 +545,51 @@ impl<'a> Builder<'a> {
     }
 
     /// Each file is read once per deck, however often it is used.
+    fn table(&mut self, aligns: &[ColAlign], rows: &[TableRow], b: &Block) -> Node {
+        check_attrs(self.diags, &b.attrs, b.span, "a table", &["wide"], &["size"]);
+        let t = self.t.clone();
+        let size = t.body * 0.8 * b.attrs.num("size", b.span, self.diags).unwrap_or(1.0);
+        let pad = Edges::xy(size * 0.6, size * 0.32);
+        // A header whose cells are all empty is only there because the syntax needs one.
+        let bare_head = rows.first().map_or(false, |r| r.cells.iter().all(|c| plain_text(c).trim().is_empty()));
+        let mut kids = Vec::new();
+        for (ri, row) in rows.iter().enumerate() {
+            let head = ri == 0;
+            if head && bare_head {
+                continue;
+            }
+            if !head {
+                check_attrs(self.diags, &row.attrs, row.span, "a table row", &[], &[]);
+            }
+            let mut cells = Vec::new();
+            for (k, c) in row.cells.iter().enumerate() {
+                let style = self.style(if head { FontId::SansBold } else { FontId::Sans }, size);
+                let align = match aligns.get(k).copied().unwrap_or(ColAlign::Default) {
+                    ColAlign::Center => TextAlign::Center,
+                    ColAlign::Right => TextAlign::Right,
+                    _ => TextAlign::Left,
+                };
+                let runs = self.runs(c, &style);
+                let role = if head { Role::TableHeaderCell } else { Role::TableCell };
+                cells.push(Node::new(role, Kind::Text(para(runs, align, 1.35))).pad(pad).span(row.span));
+            }
+            let mut r = Node::new(if head { Role::TableHead } else { Role::TableRow }, Kind::Grid { cols: vec![1.0; aligns.len()], gap: 0.0 }).span(row.span);
+            r.children = cells;
+            if head {
+                r.boxm.fill = Some(if self.fg == Color::WHITE { t.accent.mix(Color::WHITE, 0.2) } else { t.code_bg });
+            }
+            let key = self.register_id(&row.attrs, row.span);
+            kids.push(r.key(key).op(appear(row.step)));
+        }
+        let key = self.register_id(&b.attrs, b.span);
+        let mut n = Node::new(
+            Role::Table,
+            Kind::Table { cols: aligns.len(), stretch: b.attrs.has("wide"), rule: Some((t.rule, 1.5)), head_rule: Some((self.fg.mix(t.bg, 0.3), 2.0)) },
+        );
+        n.children = kids;
+        n.span(b.span).key(key).op(appear(b.step))
+    }
+
     fn load_image(&mut self, path: &str, span: Span) -> Option<Arc<ImageData>> {
         if let Some(hit) = self.images.get(path) {
             return hit.clone();
