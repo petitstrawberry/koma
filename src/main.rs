@@ -294,13 +294,35 @@ fn compile(args: &Args, live: bool) -> Outcome {
     builder.plugins = plugin::Plugins::new(project.plugins.clone(), project.plugin_dirs.clone());
     let mut built = Vec::new();
     for (i, s) in deck.slides.iter().enumerate() {
-        built.push((builder.build_slide(s, i + 1), s));
+        builder.plugin_widths = None;
+        let mut b = builder.build_slide(s, i + 1);
+        if builder.plugin_holes > 0 {
+            // Plugins are told the width they get: lay the slide out with
+            // their places held, read the widths, then build it again.
+            let mut scratch = source::Diags::default();
+            let mut eng = layout::Engine::new(&fonts, &mut scratch, i + 1);
+            let root = eng.place(&b.root, Rect::new(0.0, 0.0, size.w, size.h));
+            let mut widths = std::collections::HashMap::new();
+            root.walk(&mut |n, _| {
+                if let Some(k) = n.key.as_deref().and_then(theme::plugin_hole_span) {
+                    widths.entry(k).or_insert(n.rect.w);
+                }
+            });
+            builder.plugin_widths = Some(widths);
+            b = builder.build_slide(s, i + 1);
+        }
+        built.push((b, s));
     }
+    builder.plugin_widths = None;
     inputs.extend(builder.image_paths());
     let used = builder.plugins.used();
     drop(builder);
     if !used.is_empty() {
-        diags.note(None, format!("plugins: {}", used.iter().map(|(n, p)| format!("{n} ({})", p.display())).collect::<Vec<_>>().join(", ")));
+        let each = |(n, p, g): &(String, PathBuf, plugin::Grants)| {
+            let g = g.describe();
+            if g.is_empty() { format!("{n} ({})", p.display()) } else { format!("{n} ({}; {g})", p.display()) }
+        };
+        diags.note(None, format!("plugins: {}", used.iter().map(each).collect::<Vec<_>>().join(", ")));
     }
     let mut slides = Vec::new();
     for (i, (b, s)) in built.into_iter().enumerate() {
@@ -458,7 +480,7 @@ mod tests {
         std::fs::write(root.join("koma.toml"), format!("[paths]\nplugins = [{:?}]\n\n[plugins]\nqrcode = {:?}\n", plugins.display().to_string(), plugins.join("qr.wasm").display().to_string())).unwrap();
         std::fs::write(root.join("sales.csv"), "city,sales\nTokyo,120\nOsaka,80\n").unwrap();
         let input = root.join("deck.md");
-        let deck = "---\nkoma: 1\n---\n\n## a\n\n::: qr {data=\"https://example.com\" #code .step}\n:::\n\n::: qrcode {data=x #renamed}\n:::\n\n---\n\n## b\n\n::: chart.bar\n| k | v |\n|--|--|\n| one | 3 |\n| two | 1 |\n\nCaption here\n:::\n\n::: chart.bar {data=sales.csv}\n:::\n";
+        let deck = "---\nkoma: 1\n---\n\n## a\n\n::: qr {data=\"https://example.com\" #code .step}\n:::\n\n::: qrcode {data=x #renamed}\n:::\n\n---\n\n## b\n\n::: chart.bar\n| k | v |\n|--|--|\n| one | 3 |\n| two | 1 |\n\nCaption here\n:::\n\n::: chart.bar {data=sales.csv}\n:::\n\n---\n\n::: columns\n::: col\n::: chart.bar\n| k | v |\n|--|--|\n| a long label | 47 |\n| b | 12 |\n:::\n:::\n::: col\nright\n:::\n:::\n";
         std::fs::write(&input, deck).unwrap();
         let a = Args { cmd: "build".into(), input: input.clone(), out: Some(root.join("out")), formats: vec!["json".into()], handout: false, force: false, port: 0, theme: None };
         let o = compile(&a, false);
@@ -475,6 +497,54 @@ mod tests {
         let o = compile(&a, false);
         assert!(o.log.contains("there is no component `chrat.bar`") && o.log.contains("did you mean `chart`"), "{}", o.log);
         assert!(o.inputs.iter().any(|p| p.ends_with("koma.toml")));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A plugin under WASI gets only what koma.toml grants it: files in the
+    /// folders named, the real clock and real randomness; never the network.
+    #[cfg(feature = "plugins")]
+    #[test]
+    fn plugins_get_only_what_is_granted() {
+        let root = std::env::temp_dir().join(format!("koma-grants-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("data")).unwrap();
+        std::fs::write(root.join("data/hello.txt"), "hi from data").unwrap();
+        let probe = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/plugins/probe.wasm");
+        let input = root.join("deck.md");
+        let a = Args { cmd: "build".into(), input: input.clone(), out: Some(root.join("out")), formats: vec!["json".into()], handout: false, force: true, port: 0, theme: None };
+        // What the probe answers for `.flag`, or its error.
+        let run = |grants: &str, flag: &str| -> String {
+            std::fs::write(root.join("koma.toml"), format!("[plugins.probe]\nfile = {:?}\n{grants}", probe.display().to_string())).unwrap();
+            std::fs::write(&input, format!("---\nkoma: 1\n---\n\n::: probe {{.{flag}}}\n:::\n")).unwrap();
+            let _ = std::fs::remove_dir_all(root.join("out"));
+            let o = compile(&a, false);
+            assert!(o.log.contains(&format!("probe: flags [\"{flag}\"]")), "its printing is shown: {}", o.log);
+            if let Some(e) = o.log.lines().find(|l| l.starts_with("error: `probe`")) {
+                return e.to_string();
+            }
+            let j = std::fs::read_to_string(root.join("out/deck.layout.json")).unwrap();
+            let v: serde_json::Value = serde_json::from_str(&j).unwrap();
+            let mut texts = Vec::new();
+            fn walk(v: &serde_json::Value, out: &mut Vec<String>) {
+                if let Some(t) = v.get("text").and_then(|t| t.as_str()) {
+                    out.push(t.to_string());
+                }
+                for c in v.get("children").and_then(|c| c.as_array()).into_iter().flatten() {
+                    walk(c, out);
+                }
+            }
+            walk(&v["slides"][0]["tree"], &mut texts);
+            texts.into_iter().next().unwrap_or_default()
+        };
+        assert!(run("", "read").contains("No such file"), "no folder by default");
+        assert_eq!(run("", "time"), "t=0", "the clock stands still");
+        assert_eq!(run("", "hash"), run("", "hash"), "randomness repeats");
+        assert!(run("", "net").contains("net:"), "no network");
+        let all = "read = [\"data\"]\nclock = true\nrandom = true\n";
+        assert_eq!(run(all, "read"), "hi from data");
+        assert!(run(all, "escape").contains("No such file"), "only the folder granted");
+        assert_ne!(run(all, "time"), "t=0");
+        assert_ne!(run(all, "hash"), run(all, "hash"));
+        assert!(run(all, "net").contains("net:"), "the network is never granted");
         let _ = std::fs::remove_dir_all(&root);
     }
 

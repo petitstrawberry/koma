@@ -10,9 +10,10 @@ default = ["embed-fonts", "plugins"]
 # Bundle Noto Sans JP and Noto Sans Mono (OFL, ~10 MB) so a deck builds on a
 # machine with no suitable fonts installed. Installed fonts still win.
 embed-fonts = []
-# Components written in WASM (`::: qr` from qr.wasm), run with wasmtime.
-# Off, koma is about 14 MB smaller and a deck naming a plugin is an error.
-plugins = ["dep:wasmtime"]
+# Components written in WASM (`::: qr` from qr.wasm), run with wasmtime and
+# its WASI. Off, koma is about 19 MB smaller and a deck naming a plugin is an
+# error.
+plugins = ["dep:wasmtime", "dep:wasmtime-wasi"]
 
 [dependencies]
 base64 = "0.23.1"
@@ -27,3 +28,4 @@ unicode-linebreak = "0.1.5"
 unicode-width = "0.2.3"
 usvg = "0.47"
 wasmtime = { version = "51.0.1", optional = true, default-features = false, features = ["runtime", "cranelift", "component-model", "std"] }
+wasmtime-wasi = { version = "51.0.1", optional = true, default-features = false, features = ["p2"] }

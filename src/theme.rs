@@ -9,7 +9,7 @@ use crate::sem::*;
 use crate::source::{hint_for, Diags, Span};
 use crate::text::{FontId, MathRun, Para, Run, Style, TextAlign};
 use crate::view::*;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -307,6 +307,26 @@ pub struct Builder<'a> {
     pub plugins: crate::plugin::Plugins,
     /// Data files plugins were given (for `koma watch`).
     plugin_files: Vec<PathBuf>,
+    /// The width each plugin's component was given, by its place in the
+    /// source, learned from laying the slide out once with placeholders.
+    /// `None` while that first pass is being built.
+    pub plugin_widths: Option<HashMap<(usize, usize), f32>>,
+    /// Placeholders the last build of a slide left for plugins.
+    pub plugin_holes: usize,
+    /// The width of the plugin whose blocks are being built (for a plugin
+    /// inside it, which had no placeholder of its own).
+    outer_width: Option<f32>,
+}
+
+/// The key of the placeholder for the plugin component at `span`.
+pub fn plugin_hole_key(span: Span) -> String {
+    format!("\u{1}plugin:{}:{}", span.start, span.end)
+}
+
+/// The place in the source of a placeholder key.
+pub fn plugin_hole_span(key: &str) -> Option<(usize, usize)> {
+    let (a, b) = key.strip_prefix("\u{1}plugin:")?.split_once(':')?;
+    Some((a.parse().ok()?, b.parse().ok()?))
 }
 
 pub struct BuiltSlide {
@@ -319,11 +339,12 @@ pub struct BuiltSlide {
 impl<'a> Builder<'a> {
     pub fn new(t: Tokens, diags: &'a mut Diags, base_dir: PathBuf, fontdb: Arc<usvg::fontdb::Database>) -> Builder<'a> {
         let fg = t.fg;
-        Builder { t, diags, base_dir, fontdb, images: Default::default(), fg, scale: 1.0, collect_ids: true, ids: HashSet::new(), slide_no: 0, on_accent: false, skip: 0, plugins: crate::plugin::Plugins::new(Vec::new(), Vec::new()), plugin_files: Vec::new() }
+        Builder { t, diags, base_dir, fontdb, images: Default::default(), fg, scale: 1.0, collect_ids: true, ids: HashSet::new(), slide_no: 0, on_accent: false, skip: 0, plugins: crate::plugin::Plugins::new(Vec::new(), Vec::new()), plugin_files: Vec::new(), plugin_widths: None, plugin_holes: 0, outer_width: None }
     }
 
     pub fn build_slide(&mut self, s: &Slide, number: usize) -> BuiltSlide {
         self.ids.clear();
+        self.plugin_holes = 0;
         self.slide_no = number;
         self.fg = self.t.fg;
         self.scale = 1.0;
@@ -747,7 +768,19 @@ impl<'a> Builder<'a> {
                             "notes" => self.diags.error(*name_span, "`::: notes` must be at the top level of a slide"),
                             _ => match self.plugins.lookup(name) {
                                 crate::plugin::Lookup::Found(info) => {
-                                    let n = self.c_plugin(name, *name_span, &info, b, children)?;
+                                    let Some(widths) = &self.plugin_widths else {
+                                        // First pass: hold its place to learn its width.
+                                        let flags: Vec<&str> = info.flags.iter().map(String::as_str).collect();
+                                        let keys: Vec<&str> = info.keys.iter().map(String::as_str).collect();
+                                        check_attrs(self.diags, &b.attrs, b.span, &format!("`{name}`"), &flags, &keys);
+                                        self.plugin_holes += 1;
+                                        let mut hole = Node::new(Role::Group, Kind::Shape { ellipse: false }).key(Some(plugin_hole_key(b.span)));
+                                        hole.frame.wide = true;
+                                        return Some(hole);
+                                    };
+                                    let content = self.t.canvas.w - self.t.pad.left - self.t.pad.right;
+                                    let width = widths.get(&(b.span.start, b.span.end)).copied().or(self.outer_width).unwrap_or(content);
+                                    let n = self.c_plugin(name, *name_span, &info, width, b, children)?;
                                     let key = self.register_id(&b.attrs, b.span);
                                     return Some(n.span(b.span).key(key).op(appear(b.step)));
                                 }
@@ -1079,14 +1112,14 @@ impl<'a> Builder<'a> {
     }
 
     #[cfg(not(feature = "plugins"))]
-    fn c_plugin(&mut self, _: &str, _: Span, _: &crate::plugin::Info, _: &Block, _: &[Block]) -> Option<Node> {
+    fn c_plugin(&mut self, _: &str, _: Span, _: &crate::plugin::Info, _: f32, _: &Block, _: &[Block]) -> Option<Node> {
         None
     }
 
     /// A component from a plugin: koma hands it the attributes, the blocks
     /// inside and the theme, and builds the tree it answers with.
     #[cfg(feature = "plugins")]
-    fn c_plugin(&mut self, name: &str, span: Span, info: &crate::plugin::Info, b: &Block, children: &[Block]) -> Option<Node> {
+    fn c_plugin(&mut self, name: &str, span: Span, info: &crate::plugin::Info, width: f32, b: &Block, children: &[Block]) -> Option<Node> {
         use crate::plugin::host as h;
         let flags: Vec<&str> = info.flags.iter().map(String::as_str).collect();
         let keys: Vec<&str> = info.keys.iter().map(String::as_str).collect();
@@ -1130,13 +1163,18 @@ impl<'a> Builder<'a> {
         };
         let input = h::Input {
             component: info.name.clone(),
+            width,
             flags: b.attrs.flags.iter().filter(|f| *f != "step").cloned().collect(),
             attrs: b.attrs.kv.iter().filter(|(k, _)| k != "step").map(|(k, v)| h::Attr { key: k.clone(), value: v.clone() }).collect(),
             files,
             blocks: children.iter().map(block_info).collect(),
             theme,
         };
-        let tree = match self.plugins.render(name, &input) {
+        let out = self.plugins.render(name, &input);
+        if !out.output.is_empty() {
+            self.diags.note(span, format!("`{name}` printed:\n{}", out.output));
+        }
+        let tree = match out.result {
             Ok(t) => t,
             Err(e) => {
                 self.diags.error(span, format!("`{name}`: {e}"));
@@ -1151,7 +1189,10 @@ impl<'a> Builder<'a> {
             return None;
         }
         let mut placed = vec![false; children.len()];
-        match self.plugin_node(&tree, tree.root as usize, children, &mut placed) {
+        let saved = self.outer_width.replace(width);
+        let built = self.plugin_node(&tree, tree.root as usize, children, &mut placed);
+        self.outer_width = saved;
+        match built {
             Ok(n) => Some(n),
             Err(e) => {
                 self.diags.error(span, format!("`{name}`: {e}"));

@@ -170,6 +170,9 @@ pub struct Frame {
     pub grow: bool,
     /// Floated to one side of its vertical stack; what follows flows beside it.
     pub float: Option<Float>,
+    /// As wide as the room it is offered: where a plugin's component goes,
+    /// laid out once to learn its width before the plugin draws it.
+    pub wide: bool,
 }
 
 /// A figure floated to one side: it takes no height of its own, and the

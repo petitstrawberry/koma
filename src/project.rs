@@ -27,8 +27,8 @@ pub struct Project {
     pub theme_dirs: Vec<PathBuf>,
     /// Extra folders to look for fonts in, after the deck's own `fonts/`.
     pub font_dirs: Vec<PathBuf>,
-    /// `[plugins]`: a plugin's name → its file.
-    pub plugins: Vec<(String, PathBuf)>,
+    /// `[plugins]`: where a plugin is and what it may do.
+    pub plugins: Vec<crate::plugin::Setting>,
     /// Where to look for `NAME.wasm`.
     pub plugin_dirs: Vec<PathBuf>,
 }
@@ -78,10 +78,7 @@ pub fn load(dir: &Path) -> Result<Project, String> {
         let file: File = toml::from_str(&text).map_err(|e| crate::theme_file::describe(&path.display().to_string(), &text, &e))?;
         let here = path.parent().map(Path::to_path_buf).unwrap_or_default();
         for (name, value) in &file.plugins {
-            let Some(v) = value.as_str() else {
-                return Err(format!("{}: `{name}` in [plugins] expects the path of a .wasm file", path.display()));
-            };
-            p.plugins.push((name.clone(), here.join(v)));
+            p.plugins.push(plugin_setting(&path, &here, name, value)?);
         }
         for (key, value) in &file.deck {
             if PER_DECK.contains(&key.as_str()) {
@@ -119,6 +116,43 @@ pub fn load(dir: &Path) -> Result<Project, String> {
     Ok(p)
 }
 
+/// One entry of `[plugins]`: `qr = "vendor/qr.wasm"`, or a table
+/// `[plugins.chart]` with `file`, `read`, `clock` and `random`.
+fn plugin_setting(path: &Path, here: &Path, name: &str, value: &toml::Value) -> Result<crate::plugin::Setting, String> {
+    let at = |msg: String| format!("{}: [plugins] `{name}`: {msg}", path.display());
+    let mut s = crate::plugin::Setting { name: name.to_string(), file: None, grants: Default::default() };
+    match value {
+        toml::Value::String(f) => s.file = Some(here.join(f)),
+        toml::Value::Table(t) => {
+            for (k, v) in t {
+                match (k.as_str(), v) {
+                    ("file", toml::Value::String(f)) => s.file = Some(here.join(f)),
+                    ("read", toml::Value::Array(a)) => {
+                        for d in a {
+                            let Some(d) = d.as_str() else {
+                                return Err(at("`read` expects folder paths".into()));
+                            };
+                            let host = here.join(d);
+                            if !host.is_dir() {
+                                return Err(at(format!("`read` names {}, which is not a folder", host.display())));
+                            }
+                            s.grants.read.push((d.trim_start_matches("./").to_string(), host));
+                        }
+                    }
+                    ("clock", toml::Value::Boolean(b)) => s.grants.clock = *b,
+                    ("random", toml::Value::Boolean(b)) => s.grants.random = *b,
+                    ("file" | "read" | "clock" | "random", _) => {
+                        return Err(at(format!("`{k}` expects {}", if k == "file" { "a path" } else if k == "read" { "a list of folders" } else { "true or false" })));
+                    }
+                    _ => return Err(at(format!("unknown key `{k}`; a plugin takes file, read, clock and random (the network is never given)"))),
+                }
+            }
+        }
+        _ => return Err(at("expects the path of a .wasm file, or a table of what it may do".into())),
+    }
+    Ok(s)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -147,10 +181,22 @@ mod tests {
         assert!(load(&deck).err().unwrap().contains("front matter"));
         std::fs::write(root.join(FILE), "[plugins]\nqr = \"vendor/qr.wasm\"\n[paths]\nplugins = [\"plugins\"]\n").unwrap();
         let p = load(&deck).unwrap();
-        assert_eq!(p.plugins, vec![("qr".to_string(), root.join("vendor/qr.wasm"))]);
+        assert_eq!(p.plugins[0].file, Some(root.join("vendor/qr.wasm")));
+        assert_eq!(p.plugins[0].grants, Default::default());
         assert_eq!(p.plugin_dirs[0], root.join("plugins"));
-        std::fs::write(root.join(FILE), "[plugins]\nqr = 1\n").unwrap();
-        assert!(load(&deck).err().unwrap().contains("expects the path"));
+        std::fs::create_dir_all(root.join("data")).unwrap();
+        std::fs::write(root.join(FILE), "[plugins.chart]\nread = [\"./data\"]\nclock = true\n").unwrap();
+        let p = load(&deck).unwrap();
+        assert_eq!((p.plugins[0].file.clone(), p.plugins[0].grants.describe()), (None, "read data, clock".to_string()));
+        assert_eq!(p.plugins[0].grants.read[0].1, root.join("./data"));
+        let err = |toml: &str| {
+            std::fs::write(root.join(FILE), toml).unwrap();
+            load(&deck).err().unwrap()
+        };
+        assert!(err("[plugins]\nqr = 1\n").contains("expects the path"));
+        assert!(err("[plugins.x]\nnet = true\n").contains("never given"));
+        assert!(err("[plugins.x]\nread = [\"nope\"]\n").contains("not a folder"));
+        assert!(err("[plugins.x]\nclock = \"yes\"\n").contains("true or false"));
         std::fs::write(root.join(FILE), "[pahts]\n").unwrap();
         assert!(load(&deck).err().unwrap().contains("koma.toml:1:"));
         let _ = std::fs::remove_dir_all(&root);

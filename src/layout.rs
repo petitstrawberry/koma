@@ -44,6 +44,7 @@ impl<'a> Engine<'a> {
                 let (tw, th) = text::measure(self.fonts, p, iw);
                 Size { w: tw, h: th }
             }
+            Kind::Shape { .. } if n.frame.wide => Size { w: iw, h: 0.0 },
             Kind::Shape { .. } | Kind::Connector { .. } => Size::default(),
             Kind::Image(img) => {
                 let (pw, ph) = (img.px.0 as f32, img.px.1 as f32);

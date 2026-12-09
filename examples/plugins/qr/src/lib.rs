@@ -16,7 +16,7 @@ impl Guest for Qr {
         let get = |k: &str| input.attrs.iter().find(|a| a.key == k).map(|a| a.value.as_str());
         let data = get("data").ok_or("give the text to encode with `data`, like `{data=\"https://example.com\"}`")?;
         let size = match get("size") {
-            None => input.theme.body * 7.0,
+            None => (input.theme.body * 7.0).min(input.width),
             Some(s) => s.parse::<f32>().map_err(|_| format!("`size` expects a size in px, got `{s}`"))?,
         };
         let code = qrcode::QrCode::new(data.as_bytes()).map_err(|e| format!("cannot encode `{data}`: {e}"))?;

@@ -6,11 +6,48 @@
 //! `KOMA_PLUGIN_PATH`, then `~/.config/koma/plugins`. The interface is
 //! `wit/koma-plugin.wit`.
 //!
-//! A plugin runs with nothing linked in: no files, no network, no clock. Each
-//! call gets a fresh instance with a fuel and a memory limit, so the same deck
-//! always gives the same slides and a plugin that loops is stopped.
+//! A plugin gets WASI, but only what koma.toml grants it: by default no files,
+//! no network, a clock that stands still and randomness that repeats, so the
+//! same deck always gives the same slides. Folders to read, the real clock and
+//! real randomness can be granted per plugin (`[plugins.NAME]`); the network
+//! never is. Each call gets a fresh instance with fuel, memory and time
+//! limits, and what the plugin prints is shown at its component.
 
 use std::path::PathBuf;
+
+/// What koma.toml lets one plugin do beyond computing.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Grants {
+    /// Folders it may read: the name it sees them by, and where they are.
+    pub read: Vec<(String, PathBuf)>,
+    /// The real time, instead of a clock standing at the Unix epoch.
+    pub clock: bool,
+    /// Real randomness, instead of the same bytes every run.
+    pub random: bool,
+}
+
+impl Grants {
+    /// For the build's report: `read data, clock`.
+    pub fn describe(&self) -> String {
+        let mut v: Vec<String> = self.read.iter().map(|(g, _)| format!("read {g}")).collect();
+        if self.clock {
+            v.push("clock".into());
+        }
+        if self.random {
+            v.push("random".into());
+        }
+        v.join(", ")
+    }
+}
+
+/// `[plugins]` in koma.toml: one plugin's file and grants.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Setting {
+    pub name: String,
+    /// Where it is, when not found by its name.
+    pub file: Option<PathBuf>,
+    pub grants: Grants,
+}
 
 /// One component a plugin provides, as it declares it.
 #[derive(Clone, Debug)]
@@ -24,8 +61,8 @@ pub struct Info {
 
 /// Where to look for plugins, and the ones loaded so far.
 pub struct Plugins {
-    /// `[plugins]` in koma.toml: name → file.
-    pub named: Vec<(String, PathBuf)>,
+    /// `[plugins]` in koma.toml.
+    pub settings: Vec<Setting>,
     pub dirs: Vec<PathBuf>,
     /// Every plugin file the deck asked for, found or not, for `koma watch`.
     pub read: Vec<PathBuf>,
@@ -44,9 +81,9 @@ pub enum Lookup {
 }
 
 impl Plugins {
-    pub fn new(named: Vec<(String, PathBuf)>, dirs: Vec<PathBuf>) -> Plugins {
+    pub fn new(settings: Vec<Setting>, dirs: Vec<PathBuf>) -> Plugins {
         Plugins {
-            named,
+            settings,
             dirs,
             read: Vec::new(),
             #[cfg(feature = "plugins")]
@@ -64,15 +101,15 @@ impl Plugins {
 
     /// The file for plugin `name`.
     pub fn file(&self, name: &str) -> Option<PathBuf> {
-        if let Some((_, p)) = self.named.iter().find(|(n, _)| n == name) {
-            return Some(p.clone());
+        if let Some(p) = self.settings.iter().find(|s| s.name == name).and_then(|s| s.file.clone()) {
+            return Some(p);
         }
         self.dirs.iter().map(|d| d.join(format!("{name}.wasm"))).find(|p| p.is_file())
     }
 
     /// The plugins that can be named, by name; the earlier place wins.
     pub fn available(&self) -> Vec<(String, PathBuf)> {
-        let mut out: Vec<(String, PathBuf)> = self.named.clone();
+        let mut out: Vec<(String, PathBuf)> = self.settings.iter().filter_map(|s| Some((s.name.clone(), s.file.clone()?))).collect();
         for d in &self.dirs {
             let mut here: Vec<(String, PathBuf)> = std::fs::read_dir(d)
                 .into_iter()
@@ -92,8 +129,8 @@ impl Plugins {
         out
     }
 
-    /// The plugins used, for the build's report.
-    pub fn used(&self) -> Vec<(String, PathBuf)> {
+    /// The plugins used and what they were granted, for the build's report.
+    pub fn used(&self) -> Vec<(String, PathBuf, Grants)> {
         #[cfg(feature = "plugins")]
         return self.host.used();
         #[cfg(not(feature = "plugins"))]
@@ -109,12 +146,15 @@ impl Plugins {
         let Some(path) = self.file(plugin) else {
             return Lookup::Missing;
         };
-        if !self.read.contains(&path) {
-            self.read.push(path.clone());
+        let grants = self.settings.iter().find(|s| s.name == plugin).map(|s| s.grants.clone()).unwrap_or_default();
+        for p in std::iter::once(&path).chain(grants.read.iter().map(|(_, h)| h)) {
+            if !self.read.contains(p) {
+                self.read.push(p.clone());
+            }
         }
         #[cfg(feature = "plugins")]
         {
-            match self.host.load(plugin, &path) {
+            match self.host.load(plugin, &path, &grants) {
                 Err(e) => Lookup::Broken(e),
                 Ok(infos) => match infos.iter().find(|i| i.name == component) {
                     Some(i) => Lookup::Found(i.clone()),
@@ -129,13 +169,13 @@ impl Plugins {
         }
         #[cfg(not(feature = "plugins"))]
         {
-            let _ = component;
+            let _ = (component, grants);
             Lookup::Broken(format!("{} is a plugin, and this koma was built without plugin support (the `plugins` feature)", path.display()))
         }
     }
 
     #[cfg(feature = "plugins")]
-    pub fn render(&mut self, name: &str, input: &host::Input) -> Result<host::Tree, String> {
+    pub fn render(&mut self, name: &str, input: &host::Input) -> host::Outcome<host::Tree> {
         let (plugin, _) = Self::split(name);
         self.host.render(plugin, input)
     }
@@ -143,11 +183,15 @@ impl Plugins {
 
 #[cfg(feature = "plugins")]
 pub mod host {
-    use super::Info;
+    use super::{Grants, Info};
     use std::collections::HashMap;
     use std::path::{Path, PathBuf};
-    use wasmtime::component::Linker;
+    use std::sync::Arc;
+    use std::time::Duration;
+    use wasmtime::component::{Linker, ResourceTable};
     use wasmtime::{Config, Engine, Store, StoreLimits, StoreLimitsBuilder};
+    use wasmtime_wasi::p2::pipe::MemoryOutputPipe;
+    use wasmtime_wasi::{Deterministic, FsPerms, HostMonotonicClock, HostWallClock, WasiCtx, WasiCtxView, WasiView};
 
     wasmtime::component::bindgen!({ path: "wit/koma-plugin.wit", world: "plugin" });
 
@@ -156,83 +200,163 @@ pub mod host {
     /// About a second of work on a laptop.
     const FUEL: u64 = 2_000_000_000;
     const MEMORY: usize = 256 << 20;
+    /// Waiting in WASI (a sleep, a read) burns no fuel; this bounds it.
+    const TIMEOUT: Duration = Duration::from_secs(10);
+    /// What a plugin may print, per call.
+    const OUTPUT: usize = 64 << 10;
+    /// The WASI interfaces koma links (wasmtime's WASI 0.2).
+    const LINKED: &[&str] = &["wasi:cli/", "wasi:clocks/", "wasi:filesystem/", "wasi:io/", "wasi:random/", "wasi:sockets/"];
 
     struct Loaded {
         path: PathBuf,
         component: wasmtime::component::Component,
         infos: Vec<Info>,
+        grants: Grants,
     }
 
     pub struct Host {
-        engine: Option<Engine>,
+        rt: Option<(Engine, Arc<Linker<State>>)>,
         loaded: HashMap<String, Result<Loaded, String>>,
     }
 
     struct State {
         limits: StoreLimits,
+        wasi: WasiCtx,
+        table: ResourceTable,
+    }
+
+    impl WasiView for State {
+        fn ctx(&mut self) -> WasiCtxView<'_> {
+            WasiCtxView { ctx: &mut self.wasi, table: &mut self.table }
+        }
+    }
+
+    /// Time stands at the Unix epoch unless the plugin is granted the clock.
+    struct Still;
+    impl HostWallClock for Still {
+        fn resolution(&self) -> Duration {
+            Duration::from_secs(1)
+        }
+        fn now(&self) -> Duration {
+            Duration::ZERO
+        }
+    }
+    impl HostMonotonicClock for Still {
+        fn resolution(&self) -> u64 {
+            1
+        }
+        fn now(&self) -> u64 {
+            0
+        }
+    }
+
+    /// The same bytes every run, so a plugin's "random" choices repeat.
+    fn noise(seed: u64) -> Vec<u8> {
+        let mut x = seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1;
+        (0..256)
+            .map(|_| {
+                x ^= x << 13;
+                x ^= x >> 7;
+                x ^= x << 17;
+                (x >> 24) as u8
+            })
+            .collect()
+    }
+
+    /// What a call printed and what it returned.
+    pub struct Outcome<R> {
+        pub result: Result<R, String>,
+        pub output: String,
     }
 
     impl Host {
         pub fn new() -> Host {
-            Host { engine: None, loaded: HashMap::new() }
+            Host { rt: None, loaded: HashMap::new() }
         }
 
-        fn engine(&mut self) -> Result<Engine, String> {
-            if let Some(e) = &self.engine {
-                return Ok(e.clone());
+        fn runtime(&mut self) -> Result<(Engine, Arc<Linker<State>>), String> {
+            if let Some((e, l)) = &self.rt {
+                return Ok((e.clone(), l.clone()));
             }
             let mut cfg = Config::new();
             cfg.consume_fuel(true);
-            let e = Engine::new(&cfg).map_err(|e| format!("cannot start the plugin runtime: {e}"))?;
-            self.engine = Some(e.clone());
-            Ok(e)
+            cfg.epoch_interruption(true);
+            let engine = Engine::new(&cfg).map_err(|e| format!("cannot start the plugin runtime: {e}"))?;
+            let mut linker: Linker<State> = Linker::new(&engine);
+            wasmtime_wasi::p2::add_to_linker_sync(&mut linker).map_err(|e| format!("cannot start the plugin runtime: {e}"))?;
+            let linker = Arc::new(linker);
+            self.rt = Some((engine.clone(), linker.clone()));
+            Ok((engine, linker))
         }
 
-        pub fn used(&self) -> Vec<(String, PathBuf)> {
-            let mut v: Vec<(String, PathBuf)> = self.loaded.iter().filter_map(|(n, l)| l.as_ref().ok().map(|l| (n.clone(), l.path.clone()))).collect();
-            v.sort();
+        pub fn used(&self) -> Vec<(String, PathBuf, Grants)> {
+            let mut v: Vec<(String, PathBuf, Grants)> = self.loaded.iter().filter_map(|(n, l)| l.as_ref().ok().map(|l| (n.clone(), l.path.clone(), l.grants.clone()))).collect();
+            v.sort_by(|a, b| a.0.cmp(&b.0));
             v
         }
 
-        fn store(engine: &Engine) -> Store<State> {
-            let mut store = Store::new(engine, State { limits: StoreLimitsBuilder::new().memory_size(MEMORY).instances(16).build() });
+        /// A fresh store whose WASI gives exactly what `grants` allows.
+        fn store(engine: &Engine, grants: &Grants, out: &MemoryOutputPipe) -> Result<Store<State>, String> {
+            let mut b = WasiCtx::builder();
+            b.stdout(out.clone()).stderr(out.clone());
+            b.allow_tcp(false).allow_udp(false).allow_ip_name_lookup(false);
+            if !grants.clock {
+                b.wall_clock(Still).monotonic_clock(Still);
+            }
+            if !grants.random {
+                b.secure_random(Deterministic::new(noise(1))).insecure_random(Deterministic::new(noise(2))).insecure_random_seed(3);
+            }
+            for (guest, host) in &grants.read {
+                b.preopened_dir(host, guest, FsPerms::ReadOnly).map_err(|e| format!("cannot open {} for the plugin: {e}", host.display()))?;
+            }
+            let state = State { limits: StoreLimitsBuilder::new().memory_size(MEMORY).instances(16).build(), wasi: b.build(), table: ResourceTable::new() };
+            let mut store = Store::new(engine, state);
             store.limiter(|s| &mut s.limits);
             let _ = store.set_fuel(FUEL);
-            store
+            store.set_epoch_deadline(1);
+            Ok(store)
         }
 
-        fn instantiate(engine: &Engine, component: &wasmtime::component::Component, path: &Path) -> Result<(Store<State>, Plugin), String> {
-            let mut store = Self::store(engine);
-            let linker: Linker<State> = Linker::new(engine);
-            match Plugin::instantiate(&mut store, component, &linker) {
-                Ok(p) => Ok((store, p)),
-                Err(e) => {
-                    let ty = component.component_type();
-                    // The interface of shared types is koma's own; anything else is asked of the host.
-                    let imports: Vec<String> = ty.imports(engine).map(|(n, _)| n.to_string()).filter(|n| !n.starts_with("koma:plugin/types")).map(|n| format!("`{n}`")).collect();
-                    if imports.is_empty() {
-                        Err(format!("cannot start {}: {e}", path.display()))
-                    } else {
-                        Err(format!(
-                            "{} asks for {}, which koma does not give plugins; a plugin may not use files, the network, a clock or other WASI interfaces",
-                            path.display(),
-                            imports.join(", ")
-                        ))
-                    }
+        /// Runs `f` on a fresh instance, on a thread of its own so that a
+        /// plugin waiting in WASI cannot hold the build past `TIMEOUT`.
+        fn call<R: Send + 'static>(&mut self, component: &wasmtime::component::Component, path: &Path, grants: &Grants, f: impl FnOnce(&mut Store<State>, &Plugin) -> wasmtime::Result<R> + Send + 'static) -> Outcome<R> {
+            let (engine, linker) = match self.runtime() {
+                Ok(r) => r,
+                Err(e) => return Outcome { result: Err(e), output: String::new() },
+            };
+            let out = MemoryOutputPipe::new(OUTPUT);
+            let (tx, rx) = std::sync::mpsc::channel();
+            let (c, p, g, o, e) = (component.clone(), path.to_path_buf(), grants.clone(), out.clone(), engine.clone());
+            std::thread::spawn(move || {
+                let r = (|| {
+                    let mut store = Self::store(&e, &g, &o)?;
+                    let plugin = Plugin::instantiate(&mut store, &c, &linker).map_err(|err| missing(&e, &c, &p, &err))?;
+                    f(&mut store, &plugin).map_err(|err| trap(&p, &err))
+                })();
+                let _ = tx.send(r);
+            });
+            let result = match rx.recv_timeout(TIMEOUT) {
+                Ok(r) => r,
+                Err(_) => {
+                    // The instance traps as soon as it runs again; its thread is left behind.
+                    engine.increment_epoch();
+                    Err(format!("{} did not finish in {} s and was abandoned", file_name(path), TIMEOUT.as_secs()))
                 }
-            }
+            };
+            let output = String::from_utf8_lossy(&out.contents()).trim_end().to_string();
+            Outcome { result, output }
         }
 
         /// Compiles the plugin `name` once and asks it what it provides.
-        pub fn load(&mut self, name: &str, path: &Path) -> Result<Vec<Info>, String> {
+        pub fn load(&mut self, name: &str, path: &Path, grants: &Grants) -> Result<Vec<Info>, String> {
             if !self.loaded.contains_key(name) {
-                let r = self.engine().and_then(|engine| {
+                let r = (|| {
+                    let (engine, _) = self.runtime()?;
                     let component = wasmtime::component::Component::from_file(&engine, path).map_err(|e| format!("cannot load plugin {}: {}", path.display(), first_line(&e)))?;
-                    let (mut store, p) = Self::instantiate(&engine, &component, path)?;
-                    let list = p.call_components(&mut store).map_err(|e| trap(path, &e))?;
-                    let infos = list.into_iter().map(|c| Info { name: c.name, flags: c.flags, keys: c.keys, files: c.files }).collect();
-                    Ok(Loaded { path: path.to_path_buf(), component, infos })
-                });
+                    let o = self.call(&component, path, grants, |store, p| p.call_components(store));
+                    let infos = o.result?.into_iter().map(|c| Info { name: c.name, flags: c.flags, keys: c.keys, files: c.files }).collect();
+                    Ok(Loaded { path: path.to_path_buf(), component, infos, grants: grants.clone() })
+                })();
                 self.loaded.insert(name.to_string(), r);
             }
             match &self.loaded[name] {
@@ -241,16 +365,35 @@ pub mod host {
             }
         }
 
-        pub fn render(&mut self, name: &str, input: &Input) -> Result<Tree, String> {
-            let engine = self.engine()?;
+        pub fn render(&mut self, name: &str, input: &Input) -> Outcome<Tree> {
             let Some(Ok(l)) = self.loaded.get(name) else {
-                return Err(format!("plugin `{name}` is not loaded"));
+                return Outcome { result: Err(format!("plugin `{name}` is not loaded")), output: String::new() };
             };
-            let (mut store, p) = Self::instantiate(&engine, &l.component, &l.path)?;
-            match p.call_render(&mut store, input) {
-                Ok(r) => r,
-                Err(e) => Err(trap(&l.path, &e)),
-            }
+            let (component, path, grants) = (l.component.clone(), l.path.clone(), l.grants.clone());
+            let input = input.clone();
+            let o = self.call(&component, &path, &grants, move |store, p| p.call_render(store, &input));
+            Outcome { result: o.result.and_then(|r| r), output: o.output }
+        }
+    }
+
+    fn file_name(path: &Path) -> String {
+        path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default()
+    }
+
+    /// Why a plugin could not start: usually an import koma does not link.
+    fn missing(engine: &Engine, c: &wasmtime::component::Component, path: &Path, e: &wasmtime::Error) -> String {
+        let ty = c.component_type();
+        let unmet: Vec<String> = ty
+            .imports(engine)
+            .map(|(n, _)| n.to_string())
+            // koma's own shared types, and the WASI it links, are there.
+            .filter(|n| !n.starts_with("koma:plugin/types") && !LINKED.iter().any(|w| n.starts_with(w)))
+            .map(|n| format!("`{n}`"))
+            .collect();
+        if unmet.is_empty() {
+            format!("cannot start {}: {}", path.display(), first_line(e))
+        } else {
+            format!("{} asks for {}, which koma does not give plugins", path.display(), unmet.join(", "))
         }
     }
 
@@ -259,9 +402,10 @@ pub mod host {
     }
 
     fn trap(path: &Path, e: &wasmtime::Error) -> String {
-        let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+        let name = file_name(path);
         match e.downcast_ref::<wasmtime::Trap>() {
             Some(wasmtime::Trap::OutOfFuel) => format!("{name} ran too long and was stopped"),
+            Some(wasmtime::Trap::Interrupt) => format!("{name} was stopped after the time limit"),
             Some(wasmtime::Trap::UnreachableCodeReached) => format!("{name} crashed (a panic, or an `unreachable` instruction)"),
             Some(wasmtime::Trap::StackOverflow) => format!("{name} ran out of stack"),
             Some(t) => format!("{name} failed: {t}"),

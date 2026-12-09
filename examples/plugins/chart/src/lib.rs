@@ -63,8 +63,14 @@ impl Guest for Chart {
         };
         let rows = rows(&data)?;
         let max = rows.iter().map(|r| r.1).fold(0.0, f32::max).max(f32::MIN_POSITIVE);
-        let label_w = t.slide_width * 0.18;
-        let bar_w = t.slide_width * 0.45;
+        // koma tells the width; text is not measured here, so its width is
+        // estimated: Latin letters a little over half an em, others a full one.
+        // Erring wide: a label a little wider than its text only moves the bars.
+        let em = |s: &str, size: f32| s.chars().map(|c| if c.is_ascii() { 0.62 } else { 1.0 }).sum::<f32>() * size + size * 0.3;
+        let gap = t.gap * 0.6;
+        let label_w = rows.iter().map(|r| em(&r.0, t.body)).fold(0.0, f32::max).min(input.width * 0.35);
+        let value_w = rows.iter().map(|r| em(&format!("{}", r.1), t.small)).fold(0.0, f32::max);
+        let bar_w = (input.width - label_w - value_w - 2.0 * gap).max(t.body);
         let bar_h = t.body * 0.9;
 
         let mut nodes = vec![node(Content::Column(Stack { gap: t.gap * 0.5, align: Align::Start }))];
@@ -84,7 +90,7 @@ impl Guest for Chart {
             let value = if v.fract() == 0.0 { format!("{v:.0}") } else { format!("{v}") };
             let val = text(&value, TextSize::Small, TextAlign::Left, Some(t.muted));
             let (a, b, c) = (add(l, &mut nodes), add(bar, &mut nodes), add(val, &mut nodes));
-            let mut row = node(Content::Row(Stack { gap: t.gap * 0.6, align: Align::Center }));
+            let mut row = node(Content::Row(Stack { gap, align: Align::Center }));
             row.children = vec![a, b, c];
             lines.push(add(row, &mut nodes));
         }

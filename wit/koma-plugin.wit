@@ -1,10 +1,12 @@
 /// The interface between koma and a plugin: a WASM component that adds
 /// components to the deck language (`::: qr`, `::: chart.bar`).
 ///
-/// A plugin is a pure function. koma hands it what the deck wrote (attributes,
-/// the blocks inside, data files it named) and the theme; the plugin answers
-/// with a small tree of boxes, text and SVG, which koma lays out like any
-/// other component. It is given no access to files, the network or a clock.
+/// koma hands a plugin what the deck wrote (attributes, the blocks inside,
+/// data files it named), the theme and the width it is given; the plugin
+/// answers with a small tree of boxes, text and SVG, which koma lays out like
+/// any other component. It runs under WASI with only what koma.toml grants it:
+/// by default no files and no network, a clock standing at the Unix epoch and
+/// randomness that repeats, so the same deck always gives the same slides.
 package koma:plugin@0.1.0;
 
 interface types {
@@ -56,6 +58,9 @@ interface types {
     record input {
         /// The name after the plugin's: `bar` for `::: chart.bar`.
         component: string,
+        /// The width of the room the component is given, px: the slide's
+        /// text width, a column's, a callout's inside, and so on.
+        width: f32,
         %flags: list<string>,
         attrs: list<attr>,
         files: list<file>,
