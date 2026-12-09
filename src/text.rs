@@ -554,7 +554,44 @@ fn shape(fonts: &Fonts, para: &Para) -> Shaped {
             g.trail = 0.0;
         }
     }
+    // A quarter em between Japanese and Latin letters or digits (和欧間のアキ),
+    // unless the source already has a space there. It hangs off the earlier
+    // glyph as blank, so it vanishes when the line breaks between the two.
+    for k in 0..glyphs.len().saturating_sub(1) {
+        let (a, b) = (&glyphs[k], &glyphs[k + 1]);
+        if a.cluster == b.cluster {
+            continue;
+        }
+        let (ca, cb) = (script(&text, a), script(&text, b));
+        if matches!((ca, cb), (Script::Japanese, Script::Latin) | (Script::Latin, Script::Japanese)) {
+            let size = para.runs[a.run].style.size.min(para.runs[b.run].style.size);
+            let g = &mut glyphs[k];
+            g.adv += size * 0.25;
+            g.trail += size * 0.25;
+        }
+    }
     Shaped { glyphs, text, missing, maths }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Script {
+    Japanese,
+    Latin,
+    Other,
+}
+
+/// Kana and kanji, or Latin letters, digits and formulas; punctuation is neither.
+fn script(text: &str, g: &G) -> Script {
+    if g.math.is_some() {
+        return Script::Latin;
+    }
+    let Some(c) = text[g.cluster..].chars().next() else { return Script::Other };
+    match c as u32 {
+        0x3041..=0x309F | 0x30A0..=0x30FA | 0x30FC..=0x30FF | 0x3400..=0x4DBF | 0x4E00..=0x9FFF | 0xF900..=0xFAFF | 0x3005 => Script::Japanese,
+        _ if c.is_ascii_alphanumeric() => Script::Latin,
+        _ if c.is_alphabetic() && (c as u32) < 0x2E80 => Script::Latin,
+        _ => Script::Other,
+    }
 }
 
 type Lines = Vec<(Vec<usize>, f32)>;
