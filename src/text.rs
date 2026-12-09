@@ -2,7 +2,10 @@
 
 use crate::base::{Color, Rect};
 use crate::lir::{GlyphRun, PGlyph, Prim};
+use crate::source::Diags;
 use rustybuzz::{Face, UnicodeBuffer};
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use unicode_linebreak::{linebreaks, BreakOpportunity};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -25,24 +28,150 @@ pub struct FontEntry {
 
 pub struct Fonts {
     pub list: Vec<FontEntry>,
+    pub resolved: Vec<Resolved>,
 }
 
-const SANS_REGULAR: &str = "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc";
-const SANS_BOLD: &str = "/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc";
+/// Tried in order when the deck names no family. Covers the usual Japanese
+/// gothic faces on Linux, macOS and Windows.
+const DEFAULT_SANS: &[&str] = &[
+    "Noto Sans CJK JP",
+    "Noto Sans JP",
+    "Source Han Sans JP",
+    "Source Han Sans",
+    "Hiragino Sans",
+    "Hiragino Kaku Gothic ProN",
+    "Yu Gothic",
+    "Meiryo",
+    "IPAexGothic",
+    "IPAGothic",
+];
+/// Monospaced faces that also have Japanese glyphs (code comments are often Japanese).
+const DEFAULT_MONO: &[&str] = &["Noto Sans Mono CJK JP", "Source Han Code JP", "HackGen", "PlemolJP", "UDEV Gothic", "Osaka-Mono", "MS Gothic"];
+
+/// What the deck asks for. Families are tried in order; a file given
+/// explicitly wins over any family.
+#[derive(Default)]
+pub struct FontRequest {
+    pub sans: Vec<String>,
+    pub mono: Vec<String>,
+    pub regular_file: Option<PathBuf>,
+    pub bold_file: Option<PathBuf>,
+    /// Searched before the system fonts, in this order.
+    pub dirs: Vec<PathBuf>,
+}
+
+/// Where one of the four deck fonts came from; reported so a build can be
+/// reproduced elsewhere.
+pub struct Resolved {
+    pub role: &'static str,
+    pub family: String,
+    pub file: String,
+    pub index: u32,
+}
 
 impl Fonts {
-    /// Fonts are pinned by file, never looked up by family through the system,
-    /// so a build is reproducible. The paths can be overridden for a deck.
-    pub fn load(regular: Option<&str>, bold: Option<&str>) -> Result<Fonts, String> {
-        let reg = leak(regular.unwrap_or(SANS_REGULAR))?;
-        let bold = leak(bold.unwrap_or(SANS_BOLD))?;
+    /// Fonts are found by family name (deck `fonts/` directory, then
+    /// `KOMA_FONT_PATH`, then the system), and the file each one came from is
+    /// reported, so a build is reproducible without paths in the deck.
+    pub fn load(req: &FontRequest, diags: &mut Diags) -> Result<Fonts, String> {
+        use usvg::fontdb::{Database, Family, Query, Source, Stretch, Style, Weight};
+        let mut db = Database::new();
+        for d in &req.dirs {
+            db.load_fonts_dir(d);
+        }
+        db.load_system_fonts();
+
+        let mut cache: HashMap<String, &'static [u8]> = HashMap::new();
+        let mut read = |path: &Path| -> Result<&'static [u8], String> {
+            let key = path.display().to_string();
+            if let Some(d) = cache.get(&key) {
+                return Ok(*d);
+            }
+            let bytes = std::fs::read(path).map_err(|e| format!("cannot read font {key}: {e}"))?;
+            let d: &'static [u8] = Box::leak(bytes.into_boxed_slice());
+            cache.insert(key, d);
+            Ok(d)
+        };
+        let source_path = |id| match db.face(id).map(|f| &f.source) {
+            Some(Source::File(p)) | Some(Source::SharedFile(p, _)) => Some(p.clone()),
+            _ => None,
+        };
+        let query = |families: &[String], weight: u16| -> Option<usvg::fontdb::ID> {
+            families.iter().find_map(|fam| {
+                db.query(&Query { families: &[Family::Name(fam)], weight: Weight(weight), stretch: Stretch::Normal, style: Style::Normal })
+            })
+        };
+        let face_of = |id| db.face(id).map(|f| (f.families.first().map(|x| x.0.clone()).unwrap_or_default(), f.index, f.weight.0));
+
+        let owned = |l: &[&str]| l.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let sans_list = if req.sans.is_empty() { owned(DEFAULT_SANS) } else { req.sans.clone() };
+        let mono_list = if req.mono.is_empty() { owned(DEFAULT_MONO) } else { req.mono.clone() };
+
+        // (role, data, face index, family, file)
+        let mut picked: Vec<(&'static str, &'static [u8], u32, String, String)> = Vec::new();
+        let from_db = |role: &'static str, id: usvg::fontdb::ID, read: &mut dyn FnMut(&Path) -> Result<&'static [u8], String>| -> Result<(&'static str, &'static [u8], u32, String, String), String> {
+            let (family, index, _) = face_of(id).unwrap();
+            let path = source_path(id).ok_or("font has no file")?;
+            Ok((role, read(&path)?, index, family, path.display().to_string()))
+        };
+        let from_file = |role: &'static str, path: &Path, read: &mut dyn FnMut(&Path) -> Result<&'static [u8], String>| -> Result<(&'static str, &'static [u8], u32, String, String), String> {
+            let data = read(path)?;
+            let (index, family) = sans_list.iter().find_map(|f| find_face(data, f).map(|i| (i, f.clone()))).unwrap_or((0, family_name(data, 0)));
+            Ok((role, data, index, family, path.display().to_string()))
+        };
+
+        let regular = match &req.regular_file {
+            Some(p) => from_file("regular", p, &mut read)?,
+            None => {
+                let id = query(&sans_list, 400).ok_or_else(|| {
+                    format!(
+                        "none of these fonts is installed: {}\n  searched `fonts/` next to the deck, KOMA_FONT_PATH and the system fonts\n  hint: install Noto Sans CJK (e.g. `fonts-noto-cjk`), put font files in `fonts/` next to the deck, or name an installed family with `font: ...` in the deck settings",
+                        sans_list.join(", ")
+                    )
+                })?;
+                from_db("regular", id, &mut read)?
+            }
+        };
+        let bold = match &req.bold_file {
+            Some(p) => from_file("bold", p, &mut read)?,
+            None => match query(std::slice::from_ref(&regular.3), 700).filter(|&id| face_of(id).map_or(false, |f| f.2 >= 600)) {
+                Some(id) => from_db("bold", id, &mut read)?,
+                None => {
+                    diags.warn(None, format!("font `{}` has no bold face; bold text uses the regular one", regular.3));
+                    ("bold", regular.1, regular.2, regular.3.clone(), regular.4.clone())
+                }
+            },
+        };
+        picked.push(regular);
+        picked.push(bold);
+        match query(&mono_list, 400) {
+            Some(id) => {
+                let m = from_db("mono", id, &mut read)?;
+                let mb = match query(std::slice::from_ref(&m.3), 700).filter(|&id| face_of(id).map_or(false, |f| f.2 >= 600)) {
+                    Some(id) => from_db("mono bold", id, &mut read)?,
+                    None => ("mono bold", m.1, m.2, m.3.clone(), m.4.clone()),
+                };
+                picked.push(m);
+                picked.push(mb);
+            }
+            None => {
+                diags
+                    .warn(None, format!("no monospaced font found ({}); code uses `{}`", mono_list.join(", "), picked[0].3))
+                    .hint("install one, or name it with `font-mono: ...`");
+                let (r, b) = (&picked[0], &picked[1]);
+                let (m, mb) = (("mono", r.1, r.2, r.3.clone(), r.4.clone()), ("mono bold", b.1, b.2, b.3.clone(), b.4.clone()));
+                picked.push(m);
+                picked.push(mb);
+            }
+        }
+
         let mut list = Vec::new();
-        for (data, family) in [(reg, "Noto Sans CJK JP"), (bold, "Noto Sans CJK JP"), (reg, "Noto Sans Mono CJK JP"), (bold, "Noto Sans Mono CJK JP")] {
-            let index = find_face(data, family).unwrap_or(0);
-            let face = Face::from_slice(data, index).ok_or("cannot parse font")?;
+        let mut resolved = Vec::new();
+        for (role, data, index, family, file) in picked {
+            let face = Face::from_slice(data, index).ok_or_else(|| format!("cannot parse font {file}"))?;
             let upem = face.units_per_em() as f32;
             list.push(FontEntry {
-                name: family.to_string(),
+                name: family.clone(),
                 data,
                 index,
                 upem,
@@ -50,8 +179,11 @@ impl Fonts {
                 descent: -(face.descender() as f32) / upem,
                 face,
             });
+            resolved.push(Resolved { role, family, file, index });
         }
-        Ok(Fonts { list })
+        let summary: Vec<String> = resolved.iter().step_by(2).map(|r| format!("{} = {} ({}#{})", if r.role == "regular" { "text" } else { "code" }, r.family, r.file, r.index)).collect();
+        diags.note(None, format!("fonts: {}", summary.join("; ")));
+        Ok(Fonts { list, resolved })
     }
 
     pub fn get(&self, id: FontId) -> &FontEntry {
@@ -82,9 +214,11 @@ impl Fonts {
     }
 }
 
-fn leak(path: &str) -> Result<&'static [u8], String> {
-    let bytes = std::fs::read(path).map_err(|e| format!("cannot read font {path}: {e}"))?;
-    Ok(Box::leak(bytes.into_boxed_slice()))
+fn family_name(data: &[u8], index: u32) -> String {
+    rustybuzz::ttf_parser::Face::parse(data, index)
+        .ok()
+        .and_then(|f| f.names().into_iter().find(|n| n.name_id == rustybuzz::ttf_parser::name_id::FAMILY).and_then(|n| n.to_string()))
+        .unwrap_or_default()
 }
 
 fn find_face(data: &[u8], family: &str) -> Option<u32> {

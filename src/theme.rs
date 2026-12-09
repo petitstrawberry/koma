@@ -36,6 +36,8 @@ pub struct Tokens {
     pub title: String,
     pub font_regular: Option<String>,
     pub font_bold: Option<String>,
+    pub font: Vec<String>,
+    pub font_mono: Vec<String>,
 }
 
 impl Default for Tokens {
@@ -62,11 +64,13 @@ impl Default for Tokens {
             title: String::new(),
             font_regular: None,
             font_bold: None,
+            font: Vec::new(),
+            font_mono: Vec::new(),
         }
     }
 }
 
-const CONFIG_KEYS: &[&str] = &["title", "aspect", "accent", "bg", "fg", "font-size", "paginate", "font-regular", "font-bold"];
+const CONFIG_KEYS: &[&str] = &["title", "aspect", "accent", "bg", "fg", "font-size", "paginate", "font", "font-mono", "font-regular", "font-bold"];
 
 pub fn tokens_from_config(deck: &Deck, diags: &mut Diags) -> Tokens {
     let mut t = Tokens::default();
@@ -105,6 +109,16 @@ pub fn tokens_from_config(deck: &Deck, diags: &mut Diags) -> Tokens {
             },
             "font-regular" => t.font_regular = Some(e.value.clone()),
             "font-bold" => t.font_bold = Some(e.value.clone()),
+            "font" | "font-mono" => {
+                let list: Vec<String> = e.value.split(',').map(|f| f.trim().trim_matches('"').to_string()).filter(|f| !f.is_empty()).collect();
+                if list.is_empty() {
+                    bad(diags, "font family names, e.g. `Noto Sans CJK JP, Hiragino Sans`");
+                } else if e.key == "font" {
+                    t.font = list;
+                } else {
+                    t.font_mono = list;
+                }
+            }
             k => {
                 diags.error(e.span, format!("unknown deck setting `{k}`")).hint(hint_for(k, CONFIG_KEYS));
             }

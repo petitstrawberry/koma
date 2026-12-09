@@ -4,7 +4,7 @@ use crate::lir::*;
 use crate::source::SourceFile;
 use serde_json::{json, Value};
 
-pub fn json(deck: &LDeck, src: &SourceFile) -> String {
+pub fn json(deck: &LDeck, src: &SourceFile, fonts: &crate::text::Fonts) -> String {
     let slides: Vec<Value> = deck
         .slides
         .iter()
@@ -23,6 +23,7 @@ pub fn json(deck: &LDeck, src: &SourceFile) -> String {
     let v = json!({
         "canvas": {"w": deck.size.w, "h": deck.size.h},
         "title": deck.title,
+        "fonts": fonts.resolved.iter().map(|r| json!({"role": r.role, "family": r.family, "file": r.file, "index": r.index})).collect::<Vec<_>>(),
         "slides": slides,
     });
     serde_json::to_string_pretty(&v).unwrap()

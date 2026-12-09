@@ -12,6 +12,7 @@ cargo build --release
 
 - Deck language is data only (no computation). Extensions: `{#id .flag key=value}`, `::: name` blocks, `--- layout` slide breaks.
 - Rejected Markdown: setext headings, `---` as a thematic break, indented code, raw HTML.
+- Fonts are found by family name: `font: Noto Sans CJK JP, Hiragino Sans` and `font-mono: ...` in the deck settings (defaults cover Noto/Source Han, Hiragino, Yu Gothic, Meiryo, IPA). Search order is `fonts/` next to the deck, then `KOMA_FONT_PATH`, then the system fonts. Every build reports the files it used, and `layout.json` records them, so a build can be reproduced exactly. `font-regular`/`font-bold` still pin files (relative to the deck).
 - Text is shaped and line-broken once (rustybuzz + UAX#14); every backend consumes positioned glyphs.
 - Layout: one-way propose/answer protocol; anchor expressions only inside `::: canvas`, evaluated in dependency order.
 - Steps: `.step`, `step=N`, code `hl="1|3-4"`. Hidden steps keep their space.
