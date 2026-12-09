@@ -4,7 +4,9 @@ Slide compiler.
 
 Markdown で書いたスライドを PDF・HTML・PNG などに出力します。
 
-![koma で作ったスライドの例](docs/images/tour.png)
+[![koma で作ったスライドの例](docs/images/tour.png)](docs/tour.pdf)
+
+機能の紹介スライド: [PDF](docs/tour.pdf)（ソースは [`examples/tour.md`](examples/tour.md)）
 
 - Markdown の見出し・リスト・表・コード・画像をそのまま使えます
 - LaTeX 記法の数式を、OpenType MATH フォントで組みます
@@ -80,7 +82,7 @@ HTML は 1 ファイルで完結する発表用のページです。→ キー�
 
 ## ドキュメント
 
-- [`examples/tour.md`](examples/tour.md): 機能を 1 スライドずつ紹介するサンプルです。`koma build examples/tour.md` で出力を確認できます。
+- [`docs/tour.pdf`](docs/tour.pdf): 機能を 1 スライドずつ紹介するサンプルです。ソースは [`examples/tour.md`](examples/tour.md) です。
 - [`docs/reference.md`](docs/reference.md): 書き方と設定の一覧です。
 
 ## 構成
@@ -88,7 +90,7 @@ HTML は 1 ファイルで完結する発表用のページです。→ キー�
 ソースは次の順に変換されます。
 
 ```
-Markdown → sem.rs（意味の木）→ view.rs（表示の木）→ lir.rs（配置済みの図形）→ PDF / SVG / HTML / PNG / JSON
+Markdown → Semantic IR (sem.rs) → view tree (view.rs) → Layout IR (lir.rs) → PDF / SVG / HTML / PNG / JSON
 ```
 
 | ファイル | 役割 |
