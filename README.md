@@ -18,15 +18,18 @@ Markdown で書いたスライドを PDF・HTML・PNG などに出力します�
 - テーマは `default`・`plain`・`paper`・`dark`・`github` の 5 つ（`theme: github` のように指定）
 - フォントを内蔵しているので、どの環境でも同じ見た目になります
 
-## インストール
+## 試す
 
-Nix の場合:
+Nix があれば、インストールせずに試せます。
 
 ```sh
-nix profile install github:petitstrawberry/koma
+nix run github:petitstrawberry/koma -- new talk.md
+nix run github:petitstrawberry/koma -- watch talk.md
 ```
 
-インストールせずに一度だけ使うなら `nix run github:petitstrawberry/koma -- new talk.md` のように実行できます。
+ブラウザで http://127.0.0.1:8000/ を開き、`talk.md` を編集して保存すると表示が変わります。
+
+## インストール
 
 Cargo の場合（Rust 1.85 以降）:
 
@@ -34,7 +37,7 @@ Cargo の場合（Rust 1.85 以降）:
 cargo install --git https://github.com/petitstrawberry/koma
 ```
 
-どちらも `koma` コマンドが入ります。PNG を書き出すには `rsvg-convert`（librsvg）が必要です。Nix 版には同梱されています。
+Nix の場合は、この flake の `packages.default` を普段の方法（`nix profile`、home-manager、NixOS の設定など）で入れてください。Nix 版には PNG の書き出しに使う `rsvg-convert` が同梱されています。Cargo で入れた場合は librsvg を別に入れてください。
 
 ## Quick Start
 
