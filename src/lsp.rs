@@ -1,7 +1,8 @@
 //! `koma lsp`: a language server over standard input and output, for
 //! editors. It answers from the editor's text, saved or not: diagnostics as
-//! a build would report them, what can be typed at the cursor, a few words
-//! on what is written there, and the slides as an outline.
+//! a build would report them, what can be typed at the cursor, and a few
+//! words on what is written there. (No outline: an editor's Markdown
+//! support already lists the headings, which are the slides' titles.)
 //!
 //! Only decks are answered for (Markdown whose front matter says `koma:`);
 //! other Markdown files an editor opens get nothing, and no diagnostics.
@@ -116,10 +117,13 @@ fn read(input: &mut impl BufRead) -> Option<Value> {
 }
 
 pub struct Server {
+    search: Search,
     session: Session,
     docs: HashMap<String, Doc>,
     /// Set by `shutdown`; `exit` then ends cleanly.
     stopping: bool,
+    /// How often koma stopped unexpectedly and the server went on.
+    pub recovered: usize,
 }
 
 /// What `handle` asks of the loop that called it.
@@ -131,7 +135,22 @@ pub enum Next {
 
 impl Server {
     pub fn new(search: Search) -> Server {
-        Server { session: Session::new(search), docs: HashMap::new(), stopping: false }
+        Server { session: Session::new(search.clone()), search, docs: HashMap::new(), stopping: false, recovered: 0 }
+    }
+
+    /// Runs `work`; if koma panics in it (a bug, met on half-typed text),
+    /// the server goes on with a fresh session instead of dying with the
+    /// editor's documents.
+    fn guarded<T>(&mut self, work: impl FnOnce(&mut Server) -> T) -> Option<T> {
+        match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| work(self))) {
+            Ok(v) => Some(v),
+            Err(_) => {
+                self.recovered += 1;
+                // What the session holds may be half made.
+                self.session = Session::new(self.search.clone());
+                None
+            }
+        }
     }
 
     /// Whether a deck changed and has not been checked since.
@@ -143,8 +162,10 @@ impl Server {
     pub fn check(&mut self, out: &mut impl Write) {
         let uris: Vec<String> = self.docs.iter().filter(|(_, d)| !d.checked).map(|(u, _)| u.clone()).collect();
         for uri in uris {
-            let diagnostics = self.diagnostics(&uri);
-            let doc = self.docs.get_mut(&uri).unwrap();
+            let diagnostics = self.guarded(|s| s.diagnostics(&uri)).unwrap_or_else(|| {
+                vec![json!({ "range": range("", 0, 0), "severity": 1, "source": "koma", "message": "koma stopped unexpectedly while checking this deck\nthis is a bug in koma; the deck's text is safe" })]
+            });
+            let Some(doc) = self.docs.get_mut(&uri) else { continue };
             doc.checked = true;
             let mut params = json!({ "uri": uri, "diagnostics": diagnostics });
             if let Some(v) = doc.version {
@@ -251,32 +272,6 @@ impl Server {
         json!({ "contents": { "kind": "markdown", "value": value }, "range": range(&text, h.start, h.end) })
     }
 
-    /// The slides, as an outline.
-    fn symbols(&mut self, params: &Value) -> Value {
-        let Some(uri) = params["textDocument"]["uri"].as_str() else { return Value::Null };
-        let Some(doc) = self.docs.get(uri).filter(|d| is_deck(&d.text)) else { return json!([]) };
-        let Some(path) = path_of(uri) else { return json!([]) };
-        let text = doc.text.clone();
-        let built = self.session.compile_text(&path, text.clone(), &Options::default());
-        let slides: Vec<Value> = built
-            .outline
-            .iter()
-            .map(|s| {
-                let end = s.span.end.min(text.len());
-                let first_line_end = text[s.span.start.min(end)..end].find('\n').map_or(end, |i| s.span.start + i);
-                json!({
-                    "name": s.title.clone().filter(|t| !t.is_empty()).unwrap_or_else(|| format!("Slide {}", s.number)),
-                    "detail": format!("{} · {}", s.number, s.layout),
-                    // SymbolKind.Class: a slide is the unit of a deck.
-                    "kind": 5,
-                    "range": range(&text, s.span.start, end),
-                    "selectionRange": range(&text, s.span.start, first_line_end),
-                })
-            })
-            .collect();
-        json!(slides)
-    }
-
     /// Takes one message from the editor and answers it.
     pub fn handle(&mut self, message: &Value, out: &mut impl Write) -> Next {
         let method = message["method"].as_str().unwrap_or("");
@@ -291,7 +286,6 @@ impl Server {
                     "textDocumentSync": { "openClose": true, "change": 1 },
                     "completionProvider": { "triggerCharacters": [" ", ":", "{", ".", "=", "(", "/"] },
                     "hoverProvider": true,
-                    "documentSymbolProvider": true,
                 },
                 "serverInfo": { "name": "koma", "version": env!("CARGO_PKG_VERSION") },
             })),
@@ -319,9 +313,8 @@ impl Server {
                 }
                 None
             }
-            "textDocument/completion" => Some(self.completion(params)),
-            "textDocument/hover" => Some(self.hover(params)),
-            "textDocument/documentSymbol" => Some(self.symbols(params)),
+            "textDocument/completion" => Some(self.guarded(|s| s.completion(params)).unwrap_or(Value::Null)),
+            "textDocument/hover" => Some(self.guarded(|s| s.hover(params)).unwrap_or(Value::Null)),
             _ => {
                 // A request must be answered; a notification koma does not know is ignored.
                 if let Some(id) = id {
@@ -443,11 +436,6 @@ mod tests {
         assert_eq!(h["range"]["start"]["character"], 13);
         assert_eq!(request(&mut s, 5, "textDocument/hover", at(7, 1)), Value::Null, "prose");
 
-        let o = request(&mut s, 6, "textDocument/documentSymbol", json!({ "textDocument": { "uri": uri } }));
-        let names: Vec<&str> = o.as_array().unwrap().iter().map(|x| x["name"].as_str().unwrap()).collect();
-        assert_eq!(names, ["こんにちは😀", "次"]);
-        assert_eq!(o[1]["range"]["start"]["line"], 10);
-
         // Fixed in the editor: the diagnostics go.
         notify(&mut s, "textDocument/didChange", json!({ "textDocument": { "uri": uri, "version": 2 }, "contentChanges": [{ "text": text.replace(" {nope=1}", "") }] }));
         let mut out = Vec::new();
@@ -484,5 +472,42 @@ mod tests {
         assert_eq!(offset_at(text, 99, 0), text.len());
         assert_eq!(offset_at("a\r\nb", 0, 5), 1, "a line ends before its \\r");
         assert!(is_deck(text) && !is_deck("# a\n") && !is_deck("---\ntitle: a\n---\n"));
+    }
+
+    /// The tour as it would be while typing it: at every line's end, and at
+    /// places inside lines, the server answers without koma stopping.
+    #[test]
+    fn half_typed_decks_are_answered() {
+        let tour = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/tour.md");
+        let text = std::fs::read_to_string(&tour).unwrap();
+        let uri = format!("file://{}", tour.display());
+        let mut s = Server::new(Search::default());
+        let mut cuts: Vec<usize> = text.char_indices().map(|(i, _)| i).step_by(5).collect();
+        cuts.extend(text.match_indices('\n').map(|(i, _)| i));
+        cuts.push(text.len());
+        cuts.sort();
+        cuts.dedup();
+        for (n, cut) in cuts.iter().copied().enumerate() {
+            let typed = &text[..cut];
+            notify(&mut s, "textDocument/didChange", json!({ "textDocument": { "uri": uri, "version": n }, "contentChanges": [{ "text": typed }] }));
+            let line = typed.matches('\n').count();
+            let character = typed[typed.rfind('\n').map_or(0, |i| i + 1)..].encode_utf16().count();
+            let at = json!({ "textDocument": { "uri": uri }, "position": { "line": line, "character": character } });
+            request(&mut s, 1, "textDocument/completion", at.clone());
+            // Also over the whole text, where the cursor has words after it.
+            notify(&mut s, "textDocument/didChange", json!({ "textDocument": { "uri": uri, "version": n }, "contentChanges": [{ "text": text }] }));
+            request(&mut s, 2, "textDocument/hover", at);
+            // Checking typesets the deck: at the line ends, a few of them.
+            if typed.ends_with(char::is_alphanumeric) || n % 40 != 0 {
+                continue;
+            }
+            notify(&mut s, "textDocument/didChange", json!({ "textDocument": { "uri": uri, "version": n }, "contentChanges": [{ "text": typed }] }));
+            let mut out = Vec::new();
+            s.check(&mut out);
+            let published = sent(&out);
+            assert!(!published[0]["params"]["diagnostics"].to_string().contains("stopped unexpectedly"), "at byte {cut}");
+            assert_eq!(s.recovered, 0, "koma stopped at or before byte {cut}");
+        }
+        assert_eq!(s.recovered, 0);
     }
 }

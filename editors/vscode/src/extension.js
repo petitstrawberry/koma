@@ -17,10 +17,10 @@ async function start() {
   const run = { command: bin, args: ['lsp'] };
   client = new LanguageClient('koma', 'koma', { run, debug: run }, {
     documentSelector: [{ language: 'markdown', scheme: 'file' }],
-    // No pop-up for every failure; one message below says what to do.
+    // Not the output panel for every failure; one message below says what
+    // to do. A server that stops later is started again by the client.
     revealOutputChannelOn: 4,
     initializationFailedHandler: () => false,
-    errorHandler: { error: () => ({ action: 1, handled: true }), closed: () => ({ action: 1, handled: true }) },
   });
   try {
     await client.start();
@@ -29,11 +29,12 @@ async function start() {
     if (told) return;
     told = true;
     const open = 'Open Settings';
-    const picked = await vscode.window.showWarningMessage(
-      `koma: could not start \`${bin} lsp\`. Install koma, or set "koma.path" to the koma command. Highlighting and snippets still work.`,
-      open
-    );
-    if (picked === open) vscode.commands.executeCommand('workbench.action.openSettings', 'koma.path');
+    // Not awaited: the message stays up until it is dismissed.
+    vscode.window
+      .showWarningMessage(`koma: could not start \`${bin} lsp\`. Install koma (a version with \`koma lsp\`), or set "koma.path" to the koma command. Highlighting and snippets still work.`, open)
+      .then((picked) => {
+        if (picked === open) vscode.commands.executeCommand('workbench.action.openSettings', 'koma.path');
+      });
   }
 }
 
