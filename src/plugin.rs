@@ -11,7 +11,8 @@
 //! same deck always gives the same slides. Folders to read, the real clock and
 //! real randomness can be granted per plugin (`[plugins.NAME]`); the network
 //! never is. Each call gets a fresh instance with fuel, memory and time
-//! limits, and what the plugin prints is shown at its component.
+//! limits; at the time limit it is cancelled and its thread ends. What the
+//! plugin prints is shown at its component.
 
 use std::path::PathBuf;
 
@@ -190,13 +191,18 @@ pub mod host {
     use std::path::{Path, PathBuf};
     use std::sync::Arc;
     use std::sync::mpsc::{Sender, channel};
-    use std::time::{Duration, Instant};
+    use std::time::Duration;
     use wasmtime::component::{Linker, ResourceTable};
     use wasmtime::{Config, Engine, Store, StoreLimits, StoreLimitsBuilder};
     use wasmtime_wasi::p2::pipe::MemoryOutputPipe;
     use wasmtime_wasi::{Deterministic, FsPerms, HostMonotonicClock, HostWallClock, WasiCtx, WasiCtxView, WasiView};
 
-    wasmtime::component::bindgen!({ path: "wit/koma-plugin.wit", world: "plugin" });
+    wasmtime::component::bindgen!({
+        path: "wit/koma-plugin.wit",
+        world: "plugin",
+        imports: { default: async },
+        exports: { default: async },
+    });
 
     pub use self::koma::plugin::types::*;
 
@@ -204,7 +210,9 @@ pub mod host {
     const FUEL: u64 = 2_000_000_000;
     const MEMORY: usize = 256 << 20;
     /// Waiting in WASI (a sleep, a read) burns no fuel; this bounds it.
-    const TIMEOUT: Duration = Duration::from_secs(10);
+    const TIMEOUT: Duration = Duration::from_secs(if cfg!(test) { 2 } else { 10 });
+    /// How often a running plugin lets the time limit be checked.
+    const YIELD: u64 = 1_000_000;
     /// What a plugin may print, per call.
     const OUTPUT: usize = 64 << 10;
     /// What koma links: its own functions and wasmtime's WASI 0.2.
@@ -215,8 +223,19 @@ pub mod host {
 
     /// From the plugin's thread to the one waiting for it.
     enum Msg {
-        Measure(Text, Option<f32>, Sender<Result<Extent, String>>),
-        Done(Box<dyn std::any::Any + Send>),
+        Measure(Text, Option<f32>, tokio::sync::oneshot::Sender<Result<Extent, String>>),
+        Done(Result<Answer, String>),
+    }
+
+    /// What is asked of a plugin.
+    enum Call {
+        Components,
+        Render(Box<Input>),
+    }
+
+    enum Answer {
+        Components(Vec<Component>),
+        Render(Result<Tree, String>),
     }
 
     struct Loaded {
@@ -243,10 +262,10 @@ pub mod host {
     impl koma::plugin::types::Host for State {}
 
     impl PluginImports for State {
-        fn measure(&mut self, t: Text, width: Option<f32>) -> Result<Extent, String> {
-            let (tx, rx) = channel();
+        async fn measure(&mut self, t: Text, width: Option<f32>) -> Result<Extent, String> {
+            let (tx, rx) = tokio::sync::oneshot::channel();
             self.ask.send(Msg::Measure(t, width, tx)).map_err(|_| "koma is no longer waiting".to_string())?;
-            rx.recv().map_err(|_| "koma is no longer waiting".to_string())?
+            rx.await.map_err(|_| "koma is no longer waiting".to_string())?
         }
     }
 
@@ -305,10 +324,9 @@ pub mod host {
             }
             let mut cfg = Config::new();
             cfg.consume_fuel(true);
-            cfg.epoch_interruption(true);
             let engine = Engine::new(&cfg).map_err(|e| format!("cannot start the plugin runtime: {e}"))?;
             let mut linker: Linker<State> = Linker::new(&engine);
-            wasmtime_wasi::p2::add_to_linker_sync(&mut linker).map_err(|e| format!("cannot start the plugin runtime: {e}"))?;
+            wasmtime_wasi::p2::add_to_linker_async(&mut linker).map_err(|e| format!("cannot start the plugin runtime: {e}"))?;
             Plugin::add_to_linker::<State, wasmtime::component::HasSelf<State>>(&mut linker, |s| s).map_err(|e| format!("cannot start the plugin runtime: {e}"))?;
             let linker = Arc::new(linker);
             self.rt = Some((engine.clone(), linker.clone()));
@@ -339,51 +357,52 @@ pub mod host {
             let mut store = Store::new(engine, state);
             store.limiter(|s| &mut s.limits);
             let _ = store.set_fuel(FUEL);
-            store.set_epoch_deadline(1);
+            let _ = store.fuel_async_yield_interval(Some(YIELD));
             Ok(store)
         }
 
-        /// Runs `f` on a fresh instance, on a thread of its own so that a
-        /// plugin waiting in WASI cannot hold the build past `TIMEOUT`. This
-        /// thread answers its `measure` calls meanwhile.
-        fn call<R: Send + 'static>(
-            &mut self,
-            component: &wasmtime::component::Component,
-            path: &Path,
-            grants: &Grants,
-            measure: &mut Measure,
-            f: impl FnOnce(&mut Store<State>, &Plugin) -> wasmtime::Result<R> + Send + 'static,
-        ) -> Outcome<R> {
+        /// Runs `call` on a fresh instance, on a thread of its own, under a
+        /// time limit: at the limit the call is dropped, store and all, and
+        /// the thread ends. This thread answers `measure` meanwhile and joins
+        /// the plugin's thread before returning, so nothing is left running.
+        fn call(&mut self, component: &wasmtime::component::Component, path: &Path, grants: &Grants, measure: &mut Measure, call: Call) -> Outcome<Answer> {
             let (engine, linker) = match self.runtime() {
                 Ok(r) => r,
                 Err(e) => return Outcome { result: Err(e), output: String::new() },
             };
             let out = MemoryOutputPipe::new(OUTPUT);
             let (tx, rx) = channel::<Msg>();
-            let (c, p, g, o, e) = (component.clone(), path.to_path_buf(), grants.clone(), out.clone(), engine.clone());
-            std::thread::spawn(move || {
-                let ask = tx.clone();
-                let r: Result<R, String> = (|| {
-                    let mut store = Self::store(&e, &g, &o, ask)?;
-                    let plugin = Plugin::instantiate(&mut store, &c, &linker).map_err(|err| missing(&e, &c, &p, &err))?;
-                    f(&mut store, &plugin).map_err(|err| trap(&p, &err))
+            let (c, p, g, o) = (component.clone(), path.to_path_buf(), grants.clone(), out.clone());
+            let worker = std::thread::spawn(move || {
+                let result = (|| {
+                    let rt = tokio::runtime::Builder::new_current_thread().enable_time().build().map_err(|e| format!("cannot run {}: {e}", file_name(&p)))?;
+                    let ask = tx.clone();
+                    let run = async {
+                        let mut store = Self::store(&engine, &g, &o, ask)?;
+                        let plugin = Plugin::instantiate_async(&mut store, &c, &linker).await.map_err(|err| missing(&engine, &c, &p, &err))?;
+                        match call {
+                            Call::Components => plugin.call_components(&mut store).await.map(Answer::Components),
+                            Call::Render(input) => plugin.call_render(&mut store, &input).await.map(Answer::Render),
+                        }
+                        .map_err(|err| trap(&p, &err))
+                    };
+                    let r = rt.block_on(async { tokio::time::timeout(TIMEOUT, run).await });
+                    // Blocking work WASI started (a file read) is not waited for.
+                    rt.shutdown_background();
+                    r.unwrap_or_else(|_| Err(format!("{} did not finish in {} s and was stopped", file_name(&p), TIMEOUT.as_secs())))
                 })();
-                let _ = tx.send(Msg::Done(Box::new(r)));
+                let _ = tx.send(Msg::Done(result));
             });
-            let deadline = Instant::now() + TIMEOUT;
             let result = loop {
-                match rx.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+                match rx.recv() {
                     Ok(Msg::Measure(t, w, reply)) => {
                         let _ = reply.send(measure(&t, w));
                     }
-                    Ok(Msg::Done(r)) => break *r.downcast::<Result<R, String>>().expect("the thread sends its own result"),
-                    Err(_) => {
-                        // The instance traps as soon as it runs again; its thread is left behind.
-                        engine.increment_epoch();
-                        break Err(format!("{} did not finish in {} s and was abandoned", file_name(path), TIMEOUT.as_secs()));
-                    }
+                    Ok(Msg::Done(r)) => break r,
+                    Err(_) => break Err(format!("{} stopped without an answer", file_name(path))),
                 }
             };
+            let _ = worker.join();
             let output = String::from_utf8_lossy(&out.contents()).trim_end().to_string();
             Outcome { result, output }
         }
@@ -395,8 +414,11 @@ pub mod host {
                     let (engine, _) = self.runtime()?;
                     let component = wasmtime::component::Component::from_file(&engine, path).map_err(|e| format!("cannot load plugin {}: {}", path.display(), first_line(&e)))?;
                     let mut none = |_: &Text, _: Option<f32>| Err("text cannot be measured while listing components".to_string());
-                    let o = self.call(&component, path, grants, &mut none, |store, p| p.call_components(store));
-                    let infos = o.result?.into_iter().map(|c| Info { name: c.name, flags: c.flags, keys: c.keys, files: c.files }).collect();
+                    let list = match self.call(&component, path, grants, &mut none, Call::Components).result? {
+                        Answer::Components(l) => l,
+                        Answer::Render(_) => unreachable!(),
+                    };
+                    let infos = list.into_iter().map(|c| Info { name: c.name, flags: c.flags, keys: c.keys, files: c.files }).collect();
                     Ok(Loaded { path: path.to_path_buf(), component, infos, grants: grants.clone() })
                 })();
                 self.loaded.insert(name.to_string(), r);
@@ -412,9 +434,13 @@ pub mod host {
                 return Outcome { result: Err(format!("plugin `{name}` is not loaded")), output: String::new() };
             };
             let (component, path, grants) = (l.component.clone(), l.path.clone(), l.grants.clone());
-            let input = input.clone();
-            let o = self.call(&component, &path, &grants, measure, move |store, p| p.call_render(store, &input));
-            Outcome { result: o.result.and_then(|r| r), output: o.output }
+            let o = self.call(&component, &path, &grants, measure, Call::Render(Box::new(input.clone())));
+            let result = match o.result {
+                Ok(Answer::Render(r)) => r,
+                Ok(Answer::Components(_)) => unreachable!(),
+                Err(e) => Err(e),
+            };
+            Outcome { result, output: o.output }
         }
     }
 
@@ -446,7 +472,6 @@ pub mod host {
         let name = file_name(path);
         match e.downcast_ref::<wasmtime::Trap>() {
             Some(wasmtime::Trap::OutOfFuel) => format!("{name} ran too long and was stopped"),
-            Some(wasmtime::Trap::Interrupt) => format!("{name} was stopped after the time limit"),
             Some(wasmtime::Trap::UnreachableCodeReached) => format!("{name} crashed (a panic, or an `unreachable` instruction)"),
             Some(wasmtime::Trap::StackOverflow) => format!("{name} ran out of stack"),
             Some(t) => format!("{name} failed: {t}"),

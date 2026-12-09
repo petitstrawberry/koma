@@ -558,6 +558,11 @@ mod tests {
         assert_ne!(run(all, "time"), "t=0");
         assert_ne!(run(all, "hash"), run(all, "hash"));
         assert!(run(all, "net").contains("net:"), "the network is never granted");
+        // A plugin that sleeps past the limit is stopped, and its thread is
+        // joined before the build goes on: the build cannot outlast the limit.
+        let t = std::time::Instant::now();
+        assert!(run("", "sleep").contains("did not finish"));
+        assert!(t.elapsed() < std::time::Duration::from_secs(10), "took {:?}", t.elapsed());
         let _ = std::fs::remove_dir_all(&root);
     }
 

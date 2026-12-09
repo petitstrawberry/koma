@@ -844,6 +844,7 @@ dependencies = [
  "rustybuzz",
  "serde",
  "serde_json",
+ "tokio",
  "toml",
  "unicode-linebreak",
  "unicode-width",
