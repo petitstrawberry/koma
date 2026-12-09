@@ -116,6 +116,7 @@ fn about_setting(key: &str) -> &'static str {
         "description" => "What the deck is about.",
         "event" => "Where it is given.",
         "draft" => "`true` marks a deck not ready to be published; it looks the same.",
+        "breaks" => "`false` joins the lines of a paragraph instead of breaking where the source does.",
         "aspect" => "`16:9` (1280×720) or `4:3` (960×720).",
         "accent" => "The accent colour, `#rrggbb`.",
         "bg" => "The background colour, `#rrggbb`.",
@@ -274,7 +275,7 @@ fn front_matter<'a>(text: &str, line_start: usize, prefix: &'a str, project: &Pr
                 names
             }
             "aspect" => ["16:9", "4:3"].iter().map(|v| plain(v, "", Kind::Value)).collect(),
-            "paginate" | "draft" => ["true", "false"].iter().map(|v| plain(v, "", Kind::Value)).collect(),
+            "paginate" | "draft" | "breaks" => ["true", "false"].iter().map(|v| plain(v, "", Kind::Value)).collect(),
             _ => return None,
         };
         return Some((typed, items));

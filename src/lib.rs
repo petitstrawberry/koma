@@ -586,4 +586,39 @@ mod tests {
         assert_eq!((errors, warnings), (0, 0), "{report}");
         std::fs::remove_dir_all(&root).unwrap();
     }
+
+    /// A source line's end breaks the line, unless the deck says
+    /// `breaks: false`; two spaces or a backslash at the end always do.
+    #[test]
+    fn source_lines_break_where_they_end() {
+        let root = std::env::temp_dir().join(format!("koma-breaks-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let deck = root.join("d.md");
+        let mut s = Session::new(Search::default());
+        // The lines of text a body gives: the height of its text, in lines of one.
+        let mut height = |head: &str, body: &str| {
+            std::fs::write(&deck, format!("---\nkoma: 1\n{head}---\n\n{body}\n")).unwrap();
+            let out = s.compile(&deck, &Options { formats: vec![Format::Json], ..Default::default() });
+            assert_eq!((out.errors, out.warnings), (0, 0), "{}", out.report(false));
+            let v: serde_json::Value = serde_json::from_str(out.json.as_deref().unwrap()).unwrap();
+            fn tallest(n: &serde_json::Value) -> f64 {
+                let own = if n["text"].is_string() && n["role"] == "paragraph" { n["rect"][3].as_f64().unwrap_or(0.0) } else { 0.0 };
+                n["children"].as_array().into_iter().flatten().map(tallest).fold(own, f64::max)
+            }
+            tallest(&v["slides"][0]["tree"])
+        };
+        let one = height("", "一行目");
+        assert!(one > 0.0);
+        let mut lines = |head: &str, body: &str| (height(head, body) / one).round() as usize;
+        assert_eq!(lines("", "一行目\n二行目\n三行目"), 3);
+        assert_eq!(lines("", "line one\nline two"), 2);
+        assert_eq!(lines("", "- 項目\n  続き"), 2);
+        assert_eq!(lines("breaks: false\n", "一行目\n二行目\n三行目"), 1);
+        assert_eq!(lines("breaks: false\n", "line one\nline two"), 1);
+        // Asked for, whatever the setting; `\\\\` at a line's end is not a break.
+        assert_eq!(lines("breaks: false\n", "一行目  \n二行目\\\n三行目"), 3);
+        assert_eq!(lines("", "一行目\\\n二行目"), 2);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
 }

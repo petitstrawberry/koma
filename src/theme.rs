@@ -63,6 +63,8 @@ pub struct Tokens {
     /// Callout colours: note, tip, warn.
     /// note, tip, warn, danger.
     pub callout: [Color; 4],
+    /// The end of a source line inside a paragraph breaks the line there.
+    pub breaks: bool,
     /// Marker of nested bullet items.
     pub sub_bullet: String,
     /// Corner radius of code blocks.
@@ -108,6 +110,7 @@ impl Default for Tokens {
             paginate: true,
             title: String::new(),
             meta: Default::default(),
+            breaks: true,
             font_regular: None,
             font_bold: None,
             font: Vec::new(),
@@ -133,7 +136,7 @@ impl Default for Tokens {
     }
 }
 
-pub(crate) const CONFIG_KEYS: &[&str] = &["koma", "theme", "title", "author", "date", "description", "event", "draft", "aspect", "accent", "bg", "fg", "font-size", "paginate", "font", "font-mono", "font-math", "font-serif", "font-regular", "font-bold"];
+pub(crate) const CONFIG_KEYS: &[&str] = &["koma", "theme", "title", "author", "date", "description", "event", "draft", "breaks", "aspect", "accent", "bg", "fg", "font-size", "paginate", "font", "font-mono", "font-math", "font-serif", "font-regular", "font-bold"];
 
 /// One deck setting: from the deck's front matter (with its place in the
 /// source), or from the `koma.toml` it shares with other decks.
@@ -227,6 +230,11 @@ pub fn tokens_from_config(deck: &Deck, base_dir: &std::path::Path, project: &cra
                     }
                 }
                 _ => bad(diags, "a size in px"),
+            },
+            "breaks" => match e.value {
+                "true" => t.breaks = true,
+                "false" => t.breaks = false,
+                _ => bad(diags, "`true` or `false`"),
             },
             "draft" => match e.value {
                 "true" => t.meta.draft = true,
@@ -1056,6 +1064,12 @@ impl<'a> Builder<'a> {
         for i in inl {
             match i {
                 Inline::Text(t) => out.push(Run::new(t.clone(), st.clone())),
+                Inline::SoftBreak(joined) if !self.t.breaks => {
+                    if !joined.is_empty() {
+                        out.push(Run::new(joined.clone(), st.clone()));
+                    }
+                }
+                Inline::SoftBreak(_) | Inline::HardBreak => out.push(Run::new("\n", Style { bg: None, underline: false, ..st.clone() })),
                 Inline::Math { tex, display } => out.push(Run { text: tex.clone(), style: Style { bg: None, underline: false, ..st.clone() }, math: Some(MathRun { display: *display }) }),
                 Inline::Strong(c) => {
                     let s = Style { font: bold(st.font), ..st.clone() };

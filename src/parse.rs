@@ -625,11 +625,15 @@ fn parse_blocks(lines: &[Line], diags: &mut Diags, ctx: Ctx) -> Vec<Block> {
         let mut text = Inlines::new();
         for (k, p) in parts.iter().enumerate() {
             let s = if k == last { tail.trim_end() } else { p.text.trim_end() };
+            let (s, hard) = if k == last { (s, false) } else { hard_break(p.text) };
             let inl = parse_inlines(s, p.off, diags);
             if k > 0 {
                 join_soft_break(&mut text, &inl);
             }
             text.extend(inl);
+            if hard {
+                text.push(Inline::HardBreak);
+            }
         }
         out.push(Block { kind: BlockKind::Paragraph(text), attrs: attrs.unwrap_or_default(), span: Span::new(l.off, lines[j - 1].span().end), step: None });
         i = j;
@@ -785,14 +789,27 @@ fn starts_block(t: &str) -> bool {
         || ref_def_line(t).is_some()
 }
 
-/// In Japanese a line break inside a paragraph is not a space.
+/// A line of a paragraph that is not its last, without what ends it, and
+/// whether it asks for a break whatever the deck's setting: two spaces at
+/// its end, or a backslash.
+fn hard_break(line: &str) -> (&str, bool) {
+    let t = line.trim_end();
+    match t.strip_suffix('\\') {
+        Some(rest) if !rest.ends_with('\\') => (rest.trim_end(), true),
+        _ => (t, line.ends_with("  ")),
+    }
+}
+
+/// The end of a source line inside a paragraph. Where a deck does not break
+/// there, it is a space, and in Japanese nothing.
 fn join_soft_break(acc: &mut Inlines, next: &Inlines) {
+    if matches!(acc.last(), Some(Inline::HardBreak)) {
+        return;
+    }
     let prev_c = last_char(acc);
     let next_c = first_char(next);
     let cjk = |c: Option<char>| c.map_or(false, is_cjk);
-    if !(cjk(prev_c) || cjk(next_c)) {
-        acc.push(Inline::Text(" ".into()));
-    }
+    acc.push(Inline::SoftBreak(if cjk(prev_c) || cjk(next_c) { String::new() } else { " ".into() }));
 }
 
 pub fn is_cjk(c: char) -> bool {
@@ -803,6 +820,7 @@ fn last_char(inl: &Inlines) -> Option<char> {
     match inl.last()? {
         Inline::Text(t) | Inline::Code(t) => t.chars().last(),
         Inline::Math { .. } | Inline::Ref { .. } => Some('x'),
+        Inline::SoftBreak(_) | Inline::HardBreak => None,
         Inline::Strong(c) | Inline::Emph(c) | Inline::Span(c, _) | Inline::Link(c, _) => last_char(c),
     }
 }
@@ -811,6 +829,7 @@ fn first_char(inl: &Inlines) -> Option<char> {
     match inl.first()? {
         Inline::Text(t) | Inline::Code(t) => t.chars().next(),
         Inline::Math { .. } | Inline::Ref { .. } => Some('x'),
+        Inline::SoftBreak(_) | Inline::HardBreak => None,
         Inline::Strong(c) | Inline::Emph(c) | Inline::Span(c, _) | Inline::Link(c, _) => first_char(c),
     }
 }
@@ -907,11 +926,15 @@ fn parse_list(lines: &[Line], start: usize, diags: &mut Diags) -> (Block, usize)
         let mut content = Inlines::new();
         for (k, p) in text_lines.iter().enumerate() {
             let s = if k == last { tail.trim_end() } else { p.text.trim_end() };
+            let (s, hard) = if k == last { (s, false) } else { hard_break(p.text) };
             let inl = parse_inlines(s.trim_start(), p.off + (s.len() - s.trim_start().len()), diags);
             if k > 0 {
                 join_soft_break(&mut content, &inl);
             }
             content.extend(inl);
+            if hard {
+                content.push(Inline::HardBreak);
+            }
         }
         let children = parse_blocks(&nested, diags, Ctx::Nested);
         let end = if j > i { lines[j - 1].span().end } else { l.span().end };

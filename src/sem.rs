@@ -150,6 +150,12 @@ pub enum Inline {
     Math { tex: String, display: bool },
     /// `[^label]`; `num` is its deck-wide number (0 if undefined).
     Ref { label: String, span: Span, num: usize },
+    /// The end of a source line inside a paragraph. It breaks the line
+    /// there unless the deck says `breaks: false`; then it is this text
+    /// instead (a space, or nothing between Japanese).
+    SoftBreak(String),
+    /// A line that ends in two spaces or a backslash: always a break.
+    HardBreak,
 }
 
 pub fn plain_text(inl: &Inlines) -> String {
@@ -160,6 +166,8 @@ pub fn plain_text(inl: &Inlines) -> String {
                 Inline::Text(t) | Inline::Code(t) => s.push_str(t),
                 Inline::Math { tex, .. } => s.push_str(tex),
                 Inline::Ref { num, .. } => s.push_str(&format!("[{num}]")),
+                Inline::SoftBreak(joined) => s.push_str(joined),
+                Inline::HardBreak => s.push(' '),
                 Inline::Strong(c) | Inline::Emph(c) | Inline::Span(c, _) | Inline::Link(c, _) => go(c, s),
             }
         }
