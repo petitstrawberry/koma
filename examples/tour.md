@@ -209,7 +209,7 @@ pub fn place(&mut self, n: &Node, r: Rect) -> LNode {
 
 ## 数式
 
-文中は `$...$`：$x_{n+1} = x_n^2$、ゲスト $\rightarrow$ ホスト、$O(n \log n)$。
+文中は `$...$`：$x_{n+1} = x_n^2$、$A \rightarrow B$、$O(n \log n)$。
 
 $$
 \int_0^\infty e^{-x^2}\,dx = \frac{\sqrt{\pi}}{2}, \qquad
@@ -225,21 +225,21 @@ $$
 
 ::: columns
 ::: col
-- 薄い仮想化のために BitVisor[^bitvisor] を用いる
-- ブートローダは m1n1[^m1n1]
+- 行分割は UAX #14[^uax14] に従う
+- 数式は OpenType の MATH テーブル[^math]で組む
 - 番号はデッキ全体で引用順に振られます
 :::
 ::: col
 ```md
-BitVisor[^bitvisor] を用いる
+UAX #14[^uax14] に従う
 
-[^bitvisor]: BitVisor, https://...
+[^uax14]: Unicode Line Breaking ...
 ```
 :::
 :::
 
-[^bitvisor]: BitVisor, https://www.bitvisor.org/ja/
-[^m1n1]: m1n1, https://github.com/AsahiLinux/m1n1
+[^uax14]: Unicode Line Breaking Algorithm (UAX #14), https://www.unicode.org/reports/tr14/
+[^math]: OpenType MATH table, https://learn.microsoft.com/en-us/typography/opentype/spec/math
 
 ---
 

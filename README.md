@@ -55,9 +55,9 @@ title: はじめてのスライド
 
 - Markdown で書く
 - 数式も書ける: $e^{i\pi} + 1 = 0$
-- 出典は BitVisor[^bitvisor] のように付ける
+- 出典は UAX #14[^uax14] のように付ける
 
-[^bitvisor]: BitVisor, https://www.bitvisor.org/ja/
+[^uax14]: Unicode Line Breaking Algorithm (UAX #14), https://www.unicode.org/reports/tr14/
 
 ---
 
@@ -76,6 +76,7 @@ fn main() {
 koma build deck.md          # out/deck.pdf, out/deck.html, out/deck.layout.json
 koma build deck.md --png    # out/png/deck-01-0.png, ...
 koma check deck.md          # 診断だけを表示
+koma watch deck.md          # 保存するたびにビルドし、http://127.0.0.1:8000/ で表示
 ```
 
 HTML は 1 ファイルで完結する発表用のページです。→ キーやクリックで進み、N キーで発表者ノートを表示します。

@@ -18,6 +18,7 @@ mod source;
 mod text;
 mod theme;
 mod view;
+mod watch;
 
 use base::Rect;
 use lir::{LDeck, LSlide};
@@ -33,15 +34,18 @@ struct Args {
     formats: Vec<String>,
     handout: bool,
     force: bool,
+    port: u16,
 }
 
 const FORMATS: &[&str] = &["pdf", "html", "svg", "png", "json"];
 
 fn usage() -> ExitCode {
     eprintln!(
-        "usage: koma <build|check> <deck.md> [-o DIR] [--pdf] [--html] [--svg] [--png] [--json] [--handout] [--force]\n\n\
+        "usage: koma <build|check|watch> <deck.md> [-o DIR] [--pdf] [--html] [--svg] [--png] [--json] [--handout] [--force] [--port N]\n\n\
          build   compile the deck (default outputs: pdf, html, json)\n\
-         check   report diagnostics only\n\n\
+         check   report diagnostics only\n\
+         watch   rebuild on every change and serve the HTML, which reloads itself\n\
+                 (default output: html; port 8000, or the next free one)\n\n\
          --handout  one page per slide (its final step) in PDF/SVG/PNG\n\
          --force    write outputs even when there are errors"
     );
@@ -51,12 +55,13 @@ fn usage() -> ExitCode {
 fn parse_args() -> Option<Args> {
     let mut it = std::env::args().skip(1);
     let cmd = it.next()?;
-    let mut a = Args { cmd, input: PathBuf::new(), out: None, formats: vec![], handout: false, force: false };
+    let mut a = Args { cmd, input: PathBuf::new(), out: None, formats: vec![], handout: false, force: false, port: 8000 };
     while let Some(x) = it.next() {
         match x.as_str() {
             "-o" => a.out = Some(PathBuf::from(it.next()?)),
             "--handout" => a.handout = true,
             "--force" => a.force = true,
+            "--port" => a.port = it.next()?.parse().ok()?,
             f if f.starts_with("--") && FORMATS.contains(&&f[2..]) => a.formats.push(f[2..].to_string()),
             f if f.starts_with('-') => return None,
             f => a.input = PathBuf::from(f),
@@ -66,22 +71,40 @@ fn parse_args() -> Option<Args> {
         return None;
     }
     if a.formats.is_empty() {
-        a.formats = vec!["pdf".into(), "html".into(), "json".into()];
+        a.formats = if a.cmd == "watch" { vec!["html".into()] } else { vec!["pdf".into(), "html".into(), "json".into()] };
     }
     Some(a)
 }
 
 fn main() -> ExitCode {
     let Some(args) = parse_args() else { return usage() };
-    if args.cmd != "build" && args.cmd != "check" {
-        return usage();
+    match args.cmd.as_str() {
+        "build" | "check" => compile(&args, false).code,
+        "watch" => watch::run(&args),
+        _ => usage(),
     }
+}
+
+/// The result of one compilation.
+pub struct Outcome {
+    pub code: ExitCode,
+    /// Whether outputs were written.
+    pub wrote: bool,
+    /// The report, without colour.
+    pub log: String,
+    /// Files the build read, to watch for changes.
+    pub inputs: Vec<PathBuf>,
+}
+
+fn compile(args: &Args, live: bool) -> Outcome {
+    let mut inputs = vec![args.input.clone()];
+    let fail = |log: String, inputs: Vec<PathBuf>| {
+        eprintln!("{log}");
+        Outcome { code: ExitCode::from(1), wrote: false, log, inputs }
+    };
     let text = match std::fs::read_to_string(&args.input) {
         Ok(t) => t,
-        Err(e) => {
-            eprintln!("error: cannot read {}: {e}", args.input.display());
-            return ExitCode::from(1);
-        }
+        Err(e) => return fail(format!("error: cannot read {}: {e}", args.input.display()), inputs),
     };
     let name = args.input.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
     let src = SourceFile::new(name, text);
@@ -102,8 +125,10 @@ fn main() -> ExitCode {
     };
     let deck_fonts = base_dir.join("fonts");
     if deck_fonts.is_dir() {
+        inputs.push(deck_fonts.clone());
         req.dirs.push(deck_fonts);
     }
+    inputs.extend(req.regular_file.iter().chain(&req.bold_file).cloned());
     if let Some(v) = std::env::var_os("KOMA_FONT_PATH") {
         req.dirs.extend(std::env::split_paths(&v));
     }
@@ -111,8 +136,7 @@ fn main() -> ExitCode {
         Ok(f) => f,
         Err(e) => {
             eprint!("{}", diags.render(&src, std::io::stderr().is_terminal()));
-            eprintln!("error: {e}");
-            return ExitCode::from(1);
+            return fail(format!("{}error: {e}", diags.render(&src, false)), inputs);
         }
     };
 
@@ -124,6 +148,7 @@ fn main() -> ExitCode {
     for (i, s) in deck.slides.iter().enumerate() {
         built.push((builder.build_slide(s, i + 1), s));
     }
+    inputs.extend(builder.image_paths());
     drop(builder);
     let mut slides = Vec::new();
     for (i, (b, s)) in built.into_iter().enumerate() {
@@ -137,11 +162,11 @@ fn main() -> ExitCode {
     let color = std::io::stderr().is_terminal();
     let mut produced = Vec::new();
     let blocked = diags.has_errors() && !args.force;
-    if args.cmd == "build" && !blocked {
+    let build = args.cmd != "check";
+    if build && !blocked {
         let out_dir = args.out.clone().unwrap_or_else(|| PathBuf::from("out"));
         if let Err(e) = std::fs::create_dir_all(&out_dir) {
-            eprintln!("error: cannot create {}: {e}", out_dir.display());
-            return ExitCode::from(1);
+            return fail(format!("error: cannot create {}: {e}", out_dir.display()), inputs);
         }
         let stem = args.input.file_stem().unwrap().to_string_lossy().to_string();
         let frames = |s: &LSlide| -> Vec<u32> { if args.handout { vec![s.steps] } else { (0..=s.steps).collect() } };
@@ -159,7 +184,11 @@ fn main() -> ExitCode {
                 },
                 "html" => {
                     let p = out_dir.join(format!("{stem}.html"));
-                    std::fs::write(&p, out_svg::html(&ldeck, &fonts)).unwrap();
+                    let mut html = out_svg::html(&ldeck, &fonts);
+                    if live {
+                        html = html.replacen("</body></html>", &format!("{}</body></html>", watch::LIVE_SCRIPT), 1);
+                    }
+                    std::fs::write(&p, html).unwrap();
                     produced.push(p);
                     let morphs = ldeck.slides.windows(2).filter(|w| shares_key(&w[0], &w[1])).count();
                     if morphs > 0 {
@@ -200,17 +229,18 @@ fn main() -> ExitCode {
         }
     }
 
-    eprint!("{}", diags.render(&src, color));
     let (e, w) = (diags.count(Severity::Error), diags.count(Severity::Warning));
     let steps: u32 = ldeck.slides.iter().map(|s| s.steps + 1).sum();
-    eprintln!("{} slides, {} frames · {} error(s), {} warning(s)", ldeck.slides.len(), steps, e, w);
-    if blocked && args.cmd == "build" {
-        eprintln!("no output written (fix the errors, or pass --force)");
+    let mut tail = format!("{} slides, {} frames · {} error(s), {} warning(s)\n", ldeck.slides.len(), steps, e, w);
+    if blocked && build {
+        tail.push_str("no output written (fix the errors, or pass --force)\n");
     }
     for p in &produced {
-        eprintln!("  wrote {}", p.display());
+        tail.push_str(&format!("  wrote {}\n", p.display()));
     }
-    if e > 0 { ExitCode::from(1) } else { ExitCode::SUCCESS }
+    eprint!("{}{tail}", diags.render(&src, color));
+    let log = format!("{}{tail}", diags.render(&src, false));
+    Outcome { code: if e > 0 { ExitCode::from(1) } else { ExitCode::SUCCESS }, wrote: !produced.is_empty(), log, inputs }
 }
 
 fn shares_key(a: &LSlide, b: &LSlide) -> bool {

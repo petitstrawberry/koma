@@ -109,7 +109,7 @@ pub fn place(&mut self, n: &Node, r: Rect) -> LNode {
 
 ## 数式は LaTeX で書く
 
-文中は `$...$`：VM exit$_{[1]}$ のたびにゲスト $\rightarrow$ ホストへ移り、コストは $O(n \log n)$ になる。
+文中は `$...$`：$f: A \rightarrow B$、計算量は $O(n \log n)$。
 
 $$
 \int_0^\infty e^{-x^2}\,dx = \frac{\sqrt{\pi}}{2}, \qquad

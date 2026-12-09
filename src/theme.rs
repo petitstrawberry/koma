@@ -641,6 +641,11 @@ impl<'a> Builder<'a> {
         n.span(b.span).key(key).op(appear(b.step))
     }
 
+    /// Files the deck read while building (for `koma watch`).
+    pub fn image_paths(&self) -> Vec<PathBuf> {
+        self.images.keys().map(|p| self.base_dir.join(p)).collect()
+    }
+
     fn load_image(&mut self, path: &str, span: Span) -> Option<Arc<ImageData>> {
         if let Some(hit) = self.images.get(path) {
             return hit.clone();

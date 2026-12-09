@@ -24,12 +24,14 @@
 ```
 koma build <deck.md> [-o DIR] [--pdf] [--html] [--svg] [--png] [--json] [--handout] [--force]
 koma check <deck.md>
+koma watch <deck.md> [-o DIR] [出力形式] [--port N]
 ```
 
 | コマンド | 内容 |
 |:--|:--|
 | `build` | デッキをビルドする。出力形式を指定しない場合は PDF・HTML・JSON |
 | `check` | 診断だけを表示する。何も書き出さない |
+| `watch` | ファイルが変わるたびにビルドし直し、出力を `http://127.0.0.1:8000/` で配信する |
 
 | オプション | 内容 |
 |:--|:--|
@@ -37,6 +39,9 @@ koma check <deck.md>
 | `--pdf` `--html` `--svg` `--png` `--json` | 出力形式。複数指定できる |
 | `--handout` | PDF・SVG・PNG を 1 スライド 1 ページ（最後のステップの状態）にする |
 | `--force` | エラーがあっても書き出す |
+| `--port N` | `watch` の配信ポート。既定は 8000（使用中なら次の空きポート） |
+
+`watch` の出力形式は既定で HTML だけです。監視するのはデッキ、デッキが読み込んだ画像、デッキの隣の `fonts/` です。ブラウザで開いた HTML はビルドが成功するたびに今のスライドとステップのまま再読み込みされ、エラーがあるときは診断が画面の下に表示されます。
 
 出力ファイル名はデッキのファイル名から決まります（`talk.md` → `talk.pdf`、`talk.html`、`talk.layout.json`、`svg/talk-01-0.svg`、`png/talk-01-0.png`）。SVG・PNG のファイル名の末尾はスライド番号とステップ番号です。
 
@@ -269,9 +274,9 @@ $$
 文中に `[^ラベル]` と書き、行頭から `[^ラベル]: 内容` で中身を書きます。
 
 ```md
-薄い仮想化のために BitVisor[^bitvisor] を用いる
+行分割は UAX #14[^uax14] に従う
 
-[^bitvisor]: BitVisor, https://www.bitvisor.org/ja/
+[^uax14]: Unicode Line Breaking Algorithm (UAX #14), https://www.unicode.org/reports/tr14/
 ```
 
 - 番号はデッキ全体で、最初に引用された順に振られます。同じラベルは何度引用しても同じ番号です。
