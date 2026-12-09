@@ -54,7 +54,7 @@ warning: slide 5: `#b` overlaps `#a` by 50×39px
 
 ::: columns
 ::: col
-```md
+```md {size=0.85}
 ## 見出し
 
 ふつうの段落。**太字**、*強調*、
@@ -96,7 +96,7 @@ warning: slide 5: `#b` overlaps `#a` by 50×39px
 
 ::: columns {gap=48}
 ::: col {w=1.1}
-```md
+```md {size=0.85}
 重要なのは [ここ]{.mark} と
 [ここ]{.accent}、
 [補足]{.muted}、[任意の色]{color=#2f6fde}。
@@ -183,7 +183,7 @@ pub fn place(&mut self, n: &Node, r: Rect) -> LNode {
 :::
 
 ::: right
-```md
+```md {size=0.85}
 ![説明](bench.png){.caption}
 ```
 
@@ -207,7 +207,7 @@ pub fn place(&mut self, n: &Node, r: Rect) -> LNode {
 :::
 :::
 ::: col
-```md
+```md {size=0.85}
 ::: callout {kind=tip title="ヒント"}
 本文
 :::

@@ -453,7 +453,7 @@ LaTeX の数式モードの記法です。文中は `$...$`、独立した行は
 | 用途 | 設定 | 既定の候補（先頭から順に） | 組み込み |
 |:--|:--|:--|:--|
 | 本文 | `font` | Noto Sans CJK JP、Noto Sans JP、Source Han Sans、ヒラギノ角ゴ、游ゴシック、メイリオ、IPAexゴシック | Noto Sans JP |
-| コード | `font-mono` | Noto Sans Mono CJK JP、Source Han Code JP、HackGen、PlemolJP、UDEV Gothic、Noto Sans Mono | Noto Sans Mono |
+| コード | `font-mono` | Noto Sans Mono CJK JP、HackGen、PlemolJP、UDEV Gothic、Noto Sans Mono | Noto Sans Mono |
 | 数式 | `font-math` | NewComputerModern Math、Latin Modern Math、STIX Two Math、Libertinus Math、Cambria Math | New Computer Modern Math |
 | 数式中の文字 | `font-serif` | Noto Serif CJK JP、Noto Serif JP、Source Han Serif、ヒラギノ明朝、游明朝、IPAex明朝 | Noto Serif JP |
 

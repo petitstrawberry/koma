@@ -56,7 +56,10 @@ const DEFAULT_SANS: &[&str] = &[
 const DEFAULT_SERIF: &[&str] = &["Noto Serif CJK JP", "Noto Serif JP", "Source Han Serif JP", "Source Han Serif", "Hiragino Mincho ProN", "Hiragino Mincho Pro", "Yu Mincho", "IPAexMincho", "IPAMincho"];
 /// Fonts with an OpenType MATH table; Computer Modern first, so formulas look as in LaTeX.
 const DEFAULT_MATH: &[&str] = &["NewComputerModern Math", "Latin Modern Math", "STIX Two Math", "Libertinus Math", "Cambria Math", "Noto Sans Math"];
-const DEFAULT_MONO: &[&str] = &["Noto Sans Mono CJK JP", "Source Han Code JP", "HackGen", "PlemolJP", "UDEV Gothic", "Osaka-Mono", "MS Gothic", "Noto Sans Mono"];
+/// None is wider than the built-in Noto Sans Mono (0.6 em), so code that fits
+/// on a machine with only the built-in fonts (such as CI) fits everywhere.
+/// That leaves out Source Han Code JP, whose Latin is 2/3 em.
+const DEFAULT_MONO: &[&str] = &["Noto Sans Mono CJK JP", "HackGen", "PlemolJP", "UDEV Gothic", "Osaka-Mono", "MS Gothic", "Noto Sans Mono"];
 
 /// What the deck asks for. Families are tried in order; a file given
 /// explicitly wins over any family.
