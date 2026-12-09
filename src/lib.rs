@@ -588,7 +588,7 @@ mod tests {
     }
 
     /// A source line's end breaks the line, unless the deck says
-    /// `breaks: false`; two spaces or a backslash at the end always do.
+    /// `breaks: false`; two spaces at the end always do.
     #[test]
     fn source_lines_break_where_they_end() {
         let root = std::env::temp_dir().join(format!("koma-breaks-{}", std::process::id()));
@@ -616,9 +616,8 @@ mod tests {
         assert_eq!(lines("", "- 項目\n  続き"), 2);
         assert_eq!(lines("breaks: false\n", "一行目\n二行目\n三行目"), 1);
         assert_eq!(lines("breaks: false\n", "line one\nline two"), 1);
-        // Asked for, whatever the setting; `\\\\` at a line's end is not a break.
-        assert_eq!(lines("breaks: false\n", "一行目  \n二行目\\\n三行目"), 3);
-        assert_eq!(lines("", "一行目\\\n二行目"), 2);
+        // Two spaces at a line's end ask for it, whatever the setting.
+        assert_eq!(lines("breaks: false\n", "一行目  \n二行目\n三行目"), 2);
         std::fs::remove_dir_all(&root).unwrap();
     }
 }

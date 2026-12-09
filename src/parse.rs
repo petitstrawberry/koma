@@ -791,13 +791,9 @@ fn starts_block(t: &str) -> bool {
 
 /// A line of a paragraph that is not its last, without what ends it, and
 /// whether it asks for a break whatever the deck's setting: two spaces at
-/// its end, or a backslash.
+/// its end.
 fn hard_break(line: &str) -> (&str, bool) {
-    let t = line.trim_end();
-    match t.strip_suffix('\\') {
-        Some(rest) if !rest.ends_with('\\') => (rest.trim_end(), true),
-        _ => (t, line.ends_with("  ")),
-    }
+    (line.trim_end(), line.ends_with("  "))
 }
 
 /// The end of a source line inside a paragraph. Where a deck does not break

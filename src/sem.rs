@@ -154,7 +154,7 @@ pub enum Inline {
     /// there unless the deck says `breaks: false`; then it is this text
     /// instead (a space, or nothing between Japanese).
     SoftBreak(String),
-    /// A line that ends in two spaces or a backslash: always a break.
+    /// A line that ends in two spaces: always a break.
     HardBreak,
 }
 
