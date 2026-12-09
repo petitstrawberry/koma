@@ -165,7 +165,7 @@ fn map_role(n: &LNode) -> Map {
     match n.role {
         Role::Title => Map::Group(Tag::Hn(NonZeroU16::new(1).unwrap(), n.text.clone()).into()),
         Role::Heading(l) => Map::Group(Tag::Hn(NonZeroU16::new(l as u16).unwrap(), n.text.clone()).into()),
-        Role::Paragraph | Role::Subtitle | Role::Label => Map::Group(Tag::P.into()),
+        Role::Paragraph | Role::Subtitle | Role::Label | Role::Footnote => Map::Group(Tag::P.into()),
         Role::Caption => Map::Group(Tag::Caption.into()),
         Role::List => Map::Group(Tag::L(ListNumbering::None).into()),
         Role::ListItem => Map::Group(Tag::LI.into()),

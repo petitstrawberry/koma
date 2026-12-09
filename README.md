@@ -1,42 +1,112 @@
 # koma
 
-Slide compiler. Markdown-based source → Semantic IR → view tree → Layout IR → PDF / HTML / SVG / PNG / JSON.
+Markdown で書いたスライドを PDF・HTML・PNG などに変換するコマンドです。
+
+![koma で作ったスライドの例](docs/images/tour.png)
+
+- Markdown の見出し・リスト・表・コード・画像をそのまま使えます
+- LaTeX 記法の数式を、OpenType MATH フォントで組みます
+- 参照にラベルを付けると番号が自動で振られ、スライドの下に内容が並びます
+- コードの行強調、段階表示（ステップ）、図（canvas）、callout、段組み
+- 日本語の行分割と約物の詰め
+- はみ出し・未知の属性・文字のコントラスト不足などを、ソースの位置を示して報告します
+- フォントを内蔵しているので、フォントの入っていない環境でも同じ見た目になります
+
+## インストール
+
+Nix を使う場合:
+
+```sh
+nix run github:petitstrawberry/koma -- build deck.md
+```
+
+Cargo を使う場合:
+
+```sh
+git clone https://github.com/petitstrawberry/koma
+cd koma
+cargo install --path .
+```
+
+PNG を書き出すには `rsvg-convert`（librsvg）が必要です。Nix 版には同梱されています。
+
+## Quick Start
+
+`deck.md` を作ります。
+
+````md
+---
+title: はじめてのスライド
+---
+
+--- title
+
+# はじめてのスライド
+
+名前
+
+---
+
+## 今日の話
+
+- Markdown で書く
+- 数式も書ける: $e^{i\pi} + 1 = 0$
+- 出典は BitVisor[^bitvisor] のように付ける
+
+[^bitvisor]: BitVisor, https://www.bitvisor.org/ja/
+
+---
+
+## コード
+
+```rust {hl="2"}
+fn main() {
+    println!("hello");
+}
+```
+````
+
+ビルドします。
+
+```sh
+koma build deck.md          # out/deck.pdf, out/deck.html, out/deck.layout.json
+koma build deck.md --png    # out/png/deck-01-0.png, ...
+koma check deck.md          # 診断だけを表示
+```
+
+HTML は 1 ファイルで完結する発表用のページです。→ キーやクリックで進み、N キーで発表者ノートを表示します。
+
+## ドキュメント
+
+- [`examples/tour.md`](examples/tour.md): 機能を 1 スライドずつ紹介するサンプルです。`koma build examples/tour.md` で出力を確認できます。
+- [`docs/reference.md`](docs/reference.md): 書き方と設定の一覧です。
+
+## 構成
+
+ソースは次の順に変換されます。
 
 ```
-cargo build --release
-./target/release/koma build examples/deck.md -o out --pdf --html --png --json
-./target/release/koma check examples/deck.md
+Markdown → sem.rs（意味の木）→ view.rs（表示の木）→ lir.rs（配置済みの図形）→ PDF / SVG / HTML / PNG / JSON
 ```
 
-With Nix: `nix run github:petitstrawberry/koma -- build deck.md --pdf`, `nix build`, or `nix develop` for a shell with the toolchain.
+| ファイル | 役割 |
+|:--|:--|
+| `parse.rs` | Markdown の解析、ステップと参照番号の割り当て |
+| `theme.rs` | レイアウトとコンポーネント |
+| `text.rs` | フォント、シェーピング、行分割 |
+| `math/` | 数式の解析と組版 |
+| `layout.rs` | 大きさと位置の決定 |
+| `out_pdf.rs` / `out_svg.rs` / `out_json.rs` | 出力 |
+| `lint.rs` | 配置結果の検査 |
 
-## Design
+- 文字のシェーピングと行分割は一度だけ行い、すべての出力が同じグリフ位置を使います。
+- PDF はタグ付き PDF です。数式ブロックには LaTeX のソースが代替テキストとして入ります。
+- 使ったフォントのファイルはビルドのたびに表示され、`layout.json` にも記録されます。
 
-- Deck language is data only (no computation). Extensions: `{#id .flag key=value}`, `::: name` blocks, `--- layout` slide breaks.
-- Rejected Markdown: setext headings, `---` as a thematic break, indented code, raw HTML.
-- Fonts are found by family name: `font: Noto Sans CJK JP, Hiragino Sans` and `font-mono: ...` in the deck settings (defaults cover Noto/Source Han, Hiragino, Yu Gothic, Meiryo, IPA). Search order is `fonts/` next to the deck, then `KOMA_FONT_PATH`, then the system fonts, then the fonts built into the binary (Noto Sans JP, Noto Serif JP, Noto Sans Mono and New Computer Modern Math; see `fonts/README.md`. `--no-default-features` leaves them out and saves ~17 MB), so a deck builds even where no fonts are installed. A character a font lacks is drawn with the next font that has it (code → text face). Every build reports the files it used, and `layout.json` records them, so a build can be reproduced exactly. `font-regular`/`font-bold` still pin files (relative to the deck).
-- Text is shaped and line-broken once (rustybuzz + UAX#14); every backend consumes positioned glyphs.
-- Layout: one-way propose/answer protocol; anchor expressions only inside `::: canvas`, evaluated in dependency order.
-- Steps: `.step`, `step=N`, code `hl="1|3-4"`. Hidden steps keep their space.
-- Same `#id` on consecutive slides morphs in HTML; PDF reports the downgrade as a diagnostic.
-- Overflow, unknown attributes/layouts/ids, anchor cycles, contrast and small text are diagnostics with source spans.
-- Tables are GFM pipe tables. Columns size like CSS auto layout; `{.step}` at the end of a row reveals it; `{.wide}` on the line after the table stretches it.
-- Images are PNG, JPEG or SVG, and shrink to the height left on the slide. SVGs are resolved once with usvg against the deck fonts only, so their text draws identically in every output. draw.io exports are cleaned up (`light-dark()` colours, the "Text is not SVG" footer, `[Object]` fallback labels).
-- Math is LaTeX notation: `$...$` in text, `$$ ... $$` on lines of its own for a centred display formula (`{size=1.2}`, `{align=left}`). koma sets it itself, after TeX's rules, with the measurements of an OpenType MATH font (`font-math:`, default New Computer Modern Math): scripts, `\frac`/`\binom`, `\sqrt[n]`, `\left( \middle| \right)` and `\big`, stretchy glyphs, limits, accents, `\overbrace`, `\xrightarrow`, `\text{日本語}` (set in Mincho, `font-serif:`, to sit with the serif math), `\mathbb`/`\mathcal`/`\mathbf`…, `\operatorname`, `matrix`/`pmatrix`/`cases`/`aligned` and `\\` lines, `\color`. Errors point into the formula. A formula never breaks across lines; `$5 and $10` stays text (pandoc's rules). In PDF a display formula is tagged `Formula` with its source as alt text.
-- Japanese: UAX#14 plus contextual punctuation spacing (`。（` and `」「` share one blank half; an opening bracket at line start is set flush). Headings break at phrase boundaries and are balanced; body text avoids a one- or two-character last line.
+## 未対応
 
-## Source layout
+WASM コンポーネント、数式番号と `\tag`、長いインライン数式の途中での改行、PPTX、GIF・WebP 画像、両端揃え、ぶら下げ組み、和欧間のアキ。
 
-| file | role |
-|---|---|
-| `parse.rs` | surface syntax → `sem.rs` |
-| `theme.rs` | standard layouts/components → `view.rs` |
-| `text.rs` | fonts, shaping, line breaking |
-| `math/` | LaTeX math: parser, TeX layout over the OpenType MATH table |
-| `layout.rs` | view tree → `lir.rs` (Layout IR) |
-| `out_pdf.rs` / `out_svg.rs` / `out_json.rs` | backends |
-| `lint.rs` | checks over the Layout IR |
+## フォントのライセンス
 
-## Not yet
-
-WASM components (WIT), equation numbers and `\tag`, line breaks inside long inline formulas, PPTX, GIF/WebP images, fallback to fonts outside the deck's four, justification, hanging punctuation, and spacing between Japanese and Latin text.
+内蔵フォントのライセンスは [`fonts/README.md`](fonts/README.md) にあります。
