@@ -121,6 +121,13 @@ impl Fonts {
             })
         };
         let face_of = |id| db.face(id).map(|f| (f.families.first().map(|x| x.0.clone()).unwrap_or_default(), f.index, f.weight.0));
+        let bold_of = |family: &String| query(std::slice::from_ref(family), 700).filter(|&id| face_of(id).map_or(false, |f| f.2 >= 600));
+        // The first family with both a regular and a bold face, so an
+        // installed family without bold does not hide a later one with it;
+        // failing that, the first with a regular face.
+        let pair = |families: &[String]| -> Option<usvg::fontdb::ID> {
+            families.iter().filter_map(|fam| query(std::slice::from_ref(fam), 400)).find(|&id| face_of(id).map_or(false, |f| bold_of(&f.0).is_some())).or_else(|| query(families, 400))
+        };
 
         let owned = |l: &[&str]| l.iter().map(|s| s.to_string()).collect::<Vec<_>>();
         let sans_list = if req.sans.is_empty() { owned(DEFAULT_SANS) } else { req.sans.clone() };
@@ -145,7 +152,7 @@ impl Fonts {
         let regular = match &req.regular_file {
             Some(p) => from_file("regular", p, &mut read)?,
             None => {
-                let id = query(&sans_list, 400).ok_or_else(|| {
+                let id = pair(&sans_list).ok_or_else(|| {
                     format!(
                         "none of these fonts is installed: {}\n  searched `fonts/` next to the deck, KOMA_FONT_PATH and the system fonts\n  hint: install Noto Sans CJK (e.g. `fonts-noto-cjk`), put font files in `fonts/` next to the deck, or name an installed family with `font: ...` in the deck settings",
                         sans_list.join(", ")
@@ -156,7 +163,7 @@ impl Fonts {
         };
         let bold = match &req.bold_file {
             Some(p) => from_file("bold", p, &mut read)?,
-            None => match query(std::slice::from_ref(&regular.3), 700).filter(|&id| face_of(id).map_or(false, |f| f.2 >= 600)) {
+            None => match bold_of(&regular.3) {
                 Some(id) => from_db("bold", id, &mut read)?,
                 None => {
                     diags.warn(None, format!("font `{}` has no bold face; bold text uses the regular one", regular.3));
@@ -166,10 +173,10 @@ impl Fonts {
         };
         picked.push(regular);
         picked.push(bold);
-        match query(&mono_list, 400) {
+        match pair(&mono_list) {
             Some(id) => {
                 let m = from_db("mono", id, &mut read)?;
-                let mb = match query(std::slice::from_ref(&m.3), 700).filter(|&id| face_of(id).map_or(false, |f| f.2 >= 600)) {
+                let mb = match bold_of(&m.3) {
                     Some(id) => from_db("mono bold", id, &mut read)?,
                     None => ("mono bold", m.1, m.2, m.3.clone(), m.4.clone()),
                 };

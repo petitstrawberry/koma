@@ -457,6 +457,7 @@ LaTeX の数式モードの記法です。文中は `$...$`、独立した行は
 | 数式 | `font-math` | NewComputerModern Math、Latin Modern Math、STIX Two Math、Libertinus Math、Cambria Math | New Computer Modern Math |
 | 数式中の文字 | `font-serif` | Noto Serif CJK JP、Noto Serif JP、Source Han Serif、ヒラギノ明朝、游明朝、IPAex明朝 | Noto Serif JP |
 
+- 候補のうち、太字のあるファミリーを優先します。太字のあるものがなければ、最初に見つかったファミリーの通常の太さで太字も描画し、警告を出します。
 - あるフォントにない文字は、次の候補のフォントで描画します（コード → 本文など）。
 - ビルドのたびに、使ったフォントのファイルを表示します。`layout.json` にも記録します。
 - `cargo build --no-default-features` でビルドすると、組み込みフォントを含めません（約 17 MB 小さくなります）。
