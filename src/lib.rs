@@ -338,6 +338,7 @@ impl Session {
         let mut slides = Vec::new();
         for (i, (b, s)) in built.into_iter().enumerate() {
             let mut eng = layout::Engine::new(&fonts, &mut diags, i + 1);
+            eng.src = &src.text;
             let root = eng.place(&b.root, Rect::new(0.0, 0.0, size.w, size.h));
             slides.push(LSlide { number: i + 1, layout: b.layout, title: b.title, steps: s.steps, bg: b.bg, notes: s.notes.clone(), span: s.span, root });
         }
@@ -574,7 +575,7 @@ mod tests {
         assert_eq!((errors, warnings), (0, 0), "{report}");
         // Eleven come within 24px of the edge.
         let (errors, _, report) = build("", 11, "最後", false);
-        assert!(errors == 1 && report.contains("26px taller"), "{report}");
+        assert!(errors == 1 && report.contains("26px too tall"), "{report}");
         // In the margin, a line that reaches the page number.
         let long = "右下のページ番号まで届く長い行です。".repeat(4) + "さらに続きます";
         let (errors, warnings, report) = build("theme: wide.toml\nfont-size: 29\n", 10, &long, false);
@@ -618,6 +619,38 @@ mod tests {
         assert_eq!(lines("breaks: false\n", "line one\nline two"), 1);
         // Two spaces at a line's end ask for it, whatever the setting.
         assert_eq!(lines("breaks: false\n", "一行目  \n二行目\n三行目"), 2);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// A slide too tall says so at the first line that does not fit, not at
+    /// the top of the block it is in.
+    #[test]
+    fn too_tall_points_at_what_does_not_fit() {
+        let root = std::env::temp_dir().join(format!("koma-tall-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let deck = root.join("d.md");
+        let mut s = Session::new(Search::default());
+        let mut at = |body: String| {
+            std::fs::write(&deck, format!("---\nkoma: 1\n---\n\n## 見出し\n\n{body}")).unwrap();
+            let out = s.compile(&deck, &Options::default());
+            let d = out.diagnostics().into_iter().find(|d| d.severity == Severity::Error).expect("an error");
+            assert!(d.message.contains("too tall"), "{}", d.message);
+            let span = d.span.clone().unwrap();
+            // The line it starts on (the body's first is 7), and that it runs to the end.
+            assert!(span.end >= out.text().unwrap().trim_end().len(), "{span:?}");
+            d.line.unwrap()
+        };
+        let lines = |n: usize, what: &str| (1..=n).map(|i| format!("{what}{i}\n")).collect::<String>();
+        // Ten list items fit; the eleventh is on line 17.
+        assert_eq!(at(lines(13, "- 項目 ")), 17);
+        // A paragraph's lines: the thirteenth, on line 19.
+        assert_eq!(at(lines(16, "段落の行 ")), 19);
+        // Joined into one paragraph there is no such line: the paragraph.
+        assert_eq!(at(format!("{}\n{}", "長い文です。".repeat(150), "次の段落")), 7);
+        // Code, by the line; a list inside a callout, by the item.
+        assert_eq!(at(format!("```\n{}```\n", lines(22, "let a = "))), 23);
+        assert_eq!(at(format!("::: callout\n{}:::\n", lines(13, "- 中 "))), 18);
         std::fs::remove_dir_all(&root).unwrap();
     }
 }

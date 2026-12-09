@@ -10,7 +10,7 @@
 
 use crate::base::{Rect, Size};
 use crate::lir::{LNode, Prim};
-use crate::source::{hint_for, Diags};
+use crate::source::{hint_for, Diags, Span};
 use crate::text::{self, clear_span, Excl, Fonts};
 use crate::view::*;
 use std::collections::HashMap;
@@ -19,6 +19,8 @@ pub struct Engine<'a> {
     pub fonts: &'a Fonts,
     pub diags: &'a mut Diags,
     pub slide: usize,
+    /// The deck's text, to say which of a paragraph's lines is the one.
+    pub src: &'a str,
     fit: HashMap<*const Node, usize>,
 }
 
@@ -26,7 +28,46 @@ const EPS: f32 = 0.5;
 
 impl<'a> Engine<'a> {
     pub fn new(fonts: &'a Fonts, diags: &'a mut Diags, slide: usize) -> Engine<'a> {
-        Engine { fonts, diags, slide, fit: HashMap::new() }
+        Engine { fonts, diags, slide, src: "", fit: HashMap::new() }
+    }
+
+    /// Says that a stack's content is too tall, at what does not fit: from
+    /// the first line, item or block that passes `limit` to the stack's end.
+    fn too_tall(&mut self, stack: &Node, child: &Node, placed: &LNode, limit: f32, by: f32) {
+        fn end_of(n: &Node) -> Option<usize> {
+            n.children.iter().filter_map(end_of).chain(n.span.map(|s| s.end)).max()
+        }
+        let from = self.first_past(placed, limit).or(child.span).or(stack.span);
+        let span = from.map(|s| Span::new(s.start, end_of(stack).unwrap_or(s.end).max(s.end)));
+        self.diags
+            .error(span, format!("slide {}: from here on the content does not fit; it is {:.0}px too tall", self.slide, by))
+            .hint("split the slide or shorten it; wrapping the content in `::: fit` lets it shrink");
+    }
+
+    /// The first piece of a placed node, in reading order, that reaches below `limit`.
+    fn first_past(&self, n: &LNode, limit: f32) -> Option<Span> {
+        for c in &n.children {
+            if c.rect.bottom() > limit + EPS {
+                if let Some(s) = self.first_past(c, limit) {
+                    return Some(s);
+                }
+            }
+        }
+        let s = n.span?;
+        // A paragraph that breaks where its source does: the source line.
+        let (Some(text), Some(source)) = (n.text.as_deref(), self.src.get(s.start..s.end)) else { return Some(s) };
+        let breaks = text.matches('\n').count();
+        if breaks == 0 || breaks != source.matches('\n').count() {
+            return Some(s);
+        }
+        let runs = n.prims.iter().filter_map(|p| if let Prim::Glyphs(g) = p { Some(g) } else { None });
+        if runs.clone().map(|g| g.text.matches('\n').count()).sum::<usize>() != breaks {
+            return Some(s);
+        }
+        let above: usize = runs.filter(|g| g.y + g.size * 0.25 <= limit + EPS).map(|g| g.text.matches('\n').count()).sum();
+        let at = source.match_indices('\n').nth(above.wrapping_sub(1)).map_or(0, |(i, _)| i + 1);
+        let at = at + (source[at..].len() - source[at..].trim_start().len());
+        Some(Span::new(s.start + at, s.end))
     }
 
     // ------------------------------------------------------------------ measure
@@ -249,13 +290,13 @@ impl<'a> Engine<'a> {
                 for (c, s) in n.children.iter().zip(&sizes) {
                     let (x, w) = cross_place(*cross, inner.x, inner.w, s.w);
                     let cr = Rect::new(x, y, w, s.h);
-                    if !reported && cr.bottom() > inner.bottom() + n.frame.spill + EPS {
+                    let placed = self.place(c, cr);
+                    let limit = inner.bottom() + n.frame.spill;
+                    if !reported && cr.bottom() > limit + EPS {
                         reported = true;
-                        self.diags
-                            .error(c.span.or(n.span), format!("slide {}: content is {:.0}px taller than the space available; it overflows from here", self.slide, total - inner.h - n.frame.spill))
-                            .hint("split the slide or shorten it; wrapping the content in `::: fit` lets it shrink");
+                        self.too_tall(n, c, &placed, limit, total - inner.h - n.frame.spill);
                     }
-                    out.children.push(self.place(c, cr));
+                    out.children.push(placed);
                     y += s.h + gap;
                 }
             }
@@ -496,13 +537,13 @@ impl<'a> Engine<'a> {
         for ((c, r), cex) in n.children.iter().zip(&plan.rects).zip(&plan.ex) {
             let (x, w) = if c.frame.float.is_some() || r.w < inner.w { (r.x, r.w) } else { cross_place(cross, 0.0, inner.w, r.w) };
             let cr = Rect::new(inner.x + x, inner.y + dy + r.y, w, r.h);
-            if !reported && cr.bottom() > inner.bottom() + n.frame.spill + EPS && ex.is_empty() {
+            let placed = self.place_ex(c, cr, cex);
+            let limit = inner.bottom() + n.frame.spill;
+            if !reported && cr.bottom() > limit + EPS && ex.is_empty() {
                 reported = true;
-                self.diags
-                    .error(c.span.or(n.span), format!("slide {}: content is {:.0}px taller than the space available; it overflows from here", self.slide, plan.total - inner.h - n.frame.spill))
-                    .hint("split the slide or shorten it; wrapping the content in `::: fit` lets it shrink");
+                self.too_tall(n, c, &placed, limit, plan.total - inner.h - n.frame.spill);
             }
-            out.children.push(self.place_ex(c, cr, cex));
+            out.children.push(placed);
         }
     }
 
