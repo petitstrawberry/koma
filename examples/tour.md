@@ -11,20 +11,6 @@ title: koma ツアー
 
 ---
 
-## ほかのツールとの違い
-
-| | koma | Marp | Slidev | Typst |
-|:--|:--|:--|:--|:--|
-| ビルドに必要なもの | **koma だけ** | Node.js | Node.js | Typst だけ |
-| PDF | **直接書き出す** | ブラウザで印刷 | Chromium で印刷 | 直接書き出す |
-| 発表 | **HTML 1 ファイル** | HTML | Node.js のサーバー | PDF |
-| ソース | **Markdown** | Markdown と CSS | Markdown と Vue | Typst の言語 |
-| 数式 | **koma が組む** | MathJax・KaTeX | KaTeX | Typst の記法 |
-| はみ出し | **位置つきで報告** | 報告しない | 報告しない | 次のページへ |
-{.wide size=0.92}
-
----
-
 ## ビルドと発表
 
 ::: canvas {h=230}
@@ -320,6 +306,7 @@ UAX #14[^uax14] に従う
 | `plain` | 白地に青のアクセント。飾りの線なし |
 | `paper` | 生成り色の地に茶のアクセント。見出しは明朝 |
 | `dark` | 黒に近い地に橙のアクセント |
+| `github` | GitHub の Markdown 表示に近い見た目。見出しの下に線 |
 
 ---
 
@@ -333,6 +320,20 @@ UAX #14[^uax14] に従う
 ::: notes
 発表者ノート。HTML では N キーで表示。
 :::
+
+---
+
+## ほかのツールとの違い
+
+| | koma | Marp | Slidev | Typst |
+|:--|:--|:--|:--|:--|
+| ビルドに必要なもの | **koma だけ** | Node.js | Node.js | Typst だけ |
+| PDF | **直接書き出す** | ブラウザで印刷 | Chromium で印刷 | 直接書き出す |
+| 発表 | **HTML 1 ファイル** | HTML | Node.js のサーバー | PDF |
+| ソース | **Markdown** | Markdown と CSS | Markdown と Vue | Typst の言語 |
+| 数式 | **koma が組む** | MathJax・KaTeX | KaTeX | Typst の記法 |
+| はみ出し | **位置つきで報告** | 報告しない | 報告しない | 次のページへ |
+{.wide size=0.92}
 
 --- section
 

@@ -51,6 +51,14 @@ pub struct Tokens {
     pub bullet_accent: bool,
     /// Light text on a dark background (code colours, callouts).
     pub dark: bool,
+    /// A hairline under `#` and `##` headings.
+    pub heading_rule: bool,
+    /// Callouts get a tinted background (otherwise only the edge bar).
+    pub callout_fill: bool,
+    /// Code colours.
+    pub code_palette: crate::highlight::Palette,
+    /// Callout colours: note, tip, warn.
+    pub callout: [Color; 3],
 }
 
 impl Tokens {
@@ -97,6 +105,24 @@ impl Tokens {
                 self.mark = c("#6a5410");
                 self.section_fill = false;
                 self.dark = true;
+                self.code_palette = crate::highlight::Palette::Dark;
+                self.callout = [c("#79a8f0"), c("#62c28c"), c("#e5a54e")];
+            }
+            "github" => {
+                self.fg = c("#1f2328");
+                self.muted = c("#59636e");
+                self.accent = c("#0969da");
+                self.code_bg = c("#f6f8fa");
+                self.rule = c("#d1d9e0");
+                self.mark = c("#fff8c5");
+                self.title_bar = false;
+                self.section_fill = false;
+                self.bullet = "•";
+                self.bullet_accent = false;
+                self.heading_rule = true;
+                self.callout_fill = false;
+                self.code_palette = crate::highlight::Palette::GitHub;
+                self.callout = [c("#0969da"), c("#1a7f37"), c("#9a6700")];
             }
             _ => return false,
         }
@@ -104,7 +130,7 @@ impl Tokens {
     }
 }
 
-pub const THEMES: &[&str] = &["default", "plain", "paper", "dark"];
+pub const THEMES: &[&str] = &["default", "plain", "paper", "dark", "github"];
 
 impl Default for Tokens {
     fn default() -> Tokens {
@@ -140,6 +166,10 @@ impl Default for Tokens {
             bullet: "●",
             bullet_accent: true,
             dark: false,
+            heading_rule: false,
+            callout_fill: true,
+            code_palette: crate::highlight::Palette::Light,
+            callout: [Color::hex("#2f6fde").unwrap(), Color::hex("#1f8a4c").unwrap(), Color::hex("#b86e00").unwrap()],
         }
     }
 }
@@ -528,6 +558,15 @@ impl<'a> Builder<'a> {
                 if *level <= 2 {
                     n.boxm.pad.bottom = 6.0;
                 }
+                if *level <= 2 && t.heading_rule {
+                    // The rule belongs to the heading: it shares its id and step.
+                    let mut rule = Node::new(Role::Decoration, Kind::Shape { ellipse: false }).fill(t.rule);
+                    rule.frame.h = Some(1.5);
+                    let (key, op) = (n.key.take(), std::mem::replace(&mut n.op, Timeline::constant()));
+                    let mut w = Node::vstack(Role::Group, 4.0, vec![n, rule]).span(b.span).key(key).op(op);
+                    w.boxm.pad.bottom = 4.0;
+                    n = w;
+                }
                 n
             }
             BlockKind::Paragraph(text) => {
@@ -549,7 +588,7 @@ impl<'a> Builder<'a> {
                 let size = t.code * b.attrs.num("size", b.span, self.diags).unwrap_or(1.0) * self.scale;
                 let mut kids = Vec::new();
                 for (i, line) in lines.iter().enumerate() {
-                    let runs = crate::highlight::runs(lang.as_deref(), line, size, self.fg, self.t.dark);
+                    let runs = crate::highlight::runs(lang.as_deref(), line, size, self.fg, self.t.code_palette);
                     let mut op = Vec::new();
                     for h in highlights {
                         op.push((h.step, if h.lines.contains(&(i + 1)) { 1.0 } else { 0.3 }));
@@ -922,11 +961,11 @@ impl<'a> Builder<'a> {
     }
 
     fn c_callout(&mut self, b: &Block, children: &[Block]) -> Node {
-        let pick = |light: &str, dark: &str| Color::hex(if self.t.dark { dark } else { light }).unwrap();
+        let [note, tip, warn] = self.t.callout;
         let (color, label) = match b.attrs.get("kind").unwrap_or("note") {
-            "note" => (pick("#2f6fde", "#79a8f0"), "Note"),
-            "tip" => (pick("#1f8a4c", "#62c28c"), "Tip"),
-            "warn" => (pick("#b86e00", "#e5a54e"), "Warning"),
+            "note" => (note, "Note"),
+            "tip" => (tip, "Tip"),
+            "warn" => (warn, "Warning"),
             k => {
                 self.diags.error(b.attrs.span, format!("`kind` expects note, tip or warn, got `{k}`"));
                 (self.t.accent, "Note")
@@ -944,7 +983,7 @@ impl<'a> Builder<'a> {
         // The bar is the box's left edge, running its full height.
         let mut bar = Node::new(Role::Decoration, Kind::Shape { ellipse: false }).fill(color);
         bar.frame.w = Some(5.0);
-        Node::hstack(Role::Callout, 0.0, Align::Stretch, vec![bar, inner]).fill(color.mix(self.t.bg, if self.t.dark { 0.86 } else { 0.92 }))
+        Node::hstack(Role::Callout, 0.0, Align::Stretch, vec![bar, inner]).fill(if self.t.callout_fill { color.mix(self.t.bg, if self.t.dark { 0.86 } else { 0.92 }) } else { self.t.bg })
     }
 
     fn c_fit(&mut self, _b: &Block, children: &[Block]) -> Node {
