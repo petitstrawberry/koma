@@ -531,12 +531,15 @@ fn shape(fonts: &Fonts, para: &Para) -> Shaped {
             if infos[k].glyph_id == 0 && !ch.is_whitespace() && !missing.contains(&ch) {
                 missing.push(ch);
             }
-            let adv = pos[k].x_advance as f32 * scale;
+            // A line break is not a glyph: fonts have none for it, and their
+            // "missing" box must not be drawn in its place.
+            let control = ch.is_control();
+            let adv = if control { 0.0 } else { pos[k].x_advance as f32 * scale };
             // Only full-width forms have the blank half; proportional quotes do not.
             let punct = punct_class(ch).filter(|_| adv >= run.style.size * 0.9);
             let half = adv / 2.0;
             glyphs.push(G {
-                id: infos[k].glyph_id as u16,
+                id: if control { f.face.glyph_index(' ').map_or(0, |g| g.0) } else { infos[k].glyph_id as u16 },
                 adv,
                 dx: pos[k].x_offset as f32 * scale,
                 dy: pos[k].y_offset as f32 * scale,
@@ -1036,6 +1039,21 @@ mod tests {
     fn para(text: &str) -> Para {
         let style = Style { font: FontId::Sans, size: 30.0, color: Color::WHITE, bg: None, underline: false, rise: 0.0 };
         Para { runs: vec![Run::new(text, style)], align: TextAlign::Left, line_height: 1.5, wrap: true, balance: false }
+    }
+
+    /// A line break breaks the line and draws nothing: not the font's box for a missing glyph.
+    #[test]
+    fn a_line_break_is_not_a_glyph() {
+        let f = fonts();
+        for font in [FontId::Sans, FontId::SansBold, FontId::Mono] {
+            let mut p = para("一行目\nline two");
+            p.runs[0].style.font = font;
+            let sh = shape(&f, &p);
+            assert!(sh.glyphs.iter().all(|g| g.id != 0), "{font:?}");
+            let l = layout_para(&f, &p, 600.0);
+            assert_eq!(l.lines.len(), 2);
+            assert!(l.missing.is_empty());
+        }
     }
 
     /// Lines beside a float are set in the room it leaves; the rest use the full width.
