@@ -27,7 +27,7 @@
       "match": "^(---)[ \\t]+(?:([A-Za-z][\\w-]*))?[ \\t]*(\\{.*\\})?[ \\t]*$",
       "captures": {
         "1": {
-          "name": "keyword.control.slide.koma punctuation.separator.slide.koma"
+          "name": "punctuation.separator.slide.koma keyword.control.slide.koma"
         },
         "2": {
           "name": "entity.name.function.layout.koma"
@@ -47,7 +47,7 @@
       "match": "^[ \\t]*(:{3,})[ \\t]*(?:((?:columns|col|left|right|callout|stack|fit|canvas|notes)(?![\\w.-]))|([A-Za-z][\\w-]*(?:\\.[\\w-]+)?))?[ \\t]*(\\{.*\\})?[ \\t]*$",
       "captures": {
         "1": {
-          "name": "keyword.control.container.koma punctuation.definition.container.koma"
+          "name": "punctuation.definition.container.koma keyword.control.container.koma"
         },
         "2": {
           "name": "support.class.component.koma"
@@ -123,7 +123,7 @@
       "patterns": [
         {
           "match": "[{}]",
-          "name": "punctuation.section.embedded.koma punctuation.definition.attributes.koma"
+          "name": "punctuation.definition.attributes.koma punctuation.section.embedded.koma"
         },
         {
           "match": "(#)([^\\s}=]+)",
@@ -154,7 +154,7 @@
               "name": "entity.other.attribute-name.koma"
             },
             "2": {
-              "name": "keyword.operator.assignment.koma punctuation.separator.key-value.koma"
+              "name": "punctuation.separator.key-value.koma keyword.operator.assignment.koma"
             },
             "3": {
               "patterns": [
@@ -185,7 +185,7 @@
       "match": "^[ \\t]*(::)[ \\t]+(?:((?:box|text|arrow|line)(?![\\w.-]))|([A-Za-z][\\w-]*))[ \\t]*(\\{(?:\"[^\"]*\"|[^}\"])*\\})?(.*)$",
       "captures": {
         "1": {
-          "name": "keyword.control.item.koma punctuation.definition.item.koma"
+          "name": "punctuation.definition.item.koma keyword.control.item.koma"
         },
         "2": {
           "name": "support.class.item.koma"
