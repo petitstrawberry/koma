@@ -30,7 +30,7 @@
           "name": "meta.separator.markdown"
         },
         "2": {
-          "name": "entity.name.function.layout.koma"
+          "name": "keyword.control.layout.koma"
         },
         "3": {
           "name": "meta.attributes.koma",
