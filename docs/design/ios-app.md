@@ -83,7 +83,7 @@ koma が読むのは 1 ファイルではなくフォルダの木（デッキの
 ## 進める順
 
 1. koma のライブラリ化（`Session`、ファイルに書かない API、探索パスを引数に）。CLI と `koma watch` をその上に載せ替える — 済み（`src/lib.rs`）。プラグインの時間の上限も `Session` で設定できる
-2. UniFFI と XCFramework。最小の SwiftUI アプリでデッキを開いてプレビューする（実機でサンドボックスの中の動作と速さを確かめる）
+2. UniFFI と XCFramework。最小の SwiftUI アプリでデッキを開いてプレビューする（実機でサンドボックスの中の動作と速さを確かめる） — シミュレータで済み。アプリは別リポジトリ [petitstrawberry/koma-app](https://github.com/petitstrawberry/koma-app)（非公開。Nix＋Tuist、コアは koma をリビジョンで固定）。実機はまだ
 3. ログインと git（clone・fetch・コミット・push、push が拒否されたときの rebase）
 4. エディタの色付けと診断、画像の追加
 
