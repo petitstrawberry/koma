@@ -111,6 +111,10 @@ pub(crate) fn complete(text: &str, offset: usize, base_dir: &Path, project: &Pro
     let line_start = text[..offset].rfind('\n').map_or(0, |i| i + 1);
     let prefix = &text[line_start..offset];
     let found = |typed: &str, items: Vec<Completion>| Completions { start: offset - typed.len(), end: offset, items };
+    // The first line is the front matter's own fence, never a slide.
+    if line_start == 0 {
+        return Completions::default();
+    }
     match zone(text, line_start) {
         Zone::Code | Zone::Math => Completions::default(),
         Zone::FrontMatter => front_matter(text, line_start, prefix, project).map(|(typed, items)| found(typed, items)).unwrap_or_default(),
@@ -147,11 +151,13 @@ fn front_matter<'a>(text: &str, line_start: usize, prefix: &'a str, project: &Pr
 }
 
 fn body<'a>(prefix: &'a str, base_dir: &Path, plugins: &mut Plugins) -> Option<(&'a str, Vec<Completion>)> {
-    // Inside `code` or $math$ nothing of koma's is typed.
-    if prefix.matches('`').count() % 2 == 1 || prefix.matches('$').count() % 2 == 1 {
+    let t = prefix.trim_start();
+    // Inside `code` or $math$ nothing of koma's is typed; a fence's own
+    // line is not inside either.
+    let fence = t.starts_with("```") || t.starts_with("~~~") || t.starts_with("$$");
+    if !fence && (prefix.matches('`').count() % 2 == 1 || prefix.matches('$').count() % 2 == 1) {
         return None;
     }
-    let t = prefix.trim_start();
     if let Some(open) = prefix.rfind('{').filter(|&i| !prefix[i..].contains('}')) {
         return attrs(prefix, open, plugins);
     }
@@ -219,6 +225,10 @@ fn component_names(plugins: &mut Plugins) -> Vec<Completion> {
 /// belong to, or the values of the key being given one.
 fn attrs<'a>(prefix: &'a str, open: usize, plugins: &mut Plugins) -> Option<(&'a str, Vec<Completion>)> {
     let inner = &prefix[open + 1..];
+    // Inside a quoted value the words are the writer's own.
+    if inner.matches('"').count() % 2 == 1 {
+        return None;
+    }
     let typed = inner.rsplit(char::is_whitespace).next().unwrap_or("");
     let t = prefix.trim_start();
     let component = t.starts_with(":::").then(|| t.trim_start_matches(':').trim_start().split(|c: char| c.is_whitespace() || c == '{').next().unwrap_or(""));
@@ -381,6 +391,11 @@ mod tests {
         assert_eq!(at(&format!("{HEAD}段落の終わり {{|")).1, [".muted", ".small", ".step", "align=", "size=", "step="]);
         assert_eq!(at(&format!("{HEAD}## 見出し {{align=|")).1, ["left", "center", "right"]);
         assert!(at(&format!("{HEAD}## 見出し {{#to|")).1.is_empty(), "an id is the writer's own");
+        assert_eq!(at(&format!("{HEAD}```rust {{|")).1, [".step", "hl=", "size=", "step="]);
+        assert_eq!(at(&format!("{HEAD}~~~ {{h|")).1, [".step", "hl=", "size=", "step="]);
+        assert!(at(&format!("{HEAD}::: callout {{title=\"My |")).1.is_empty(), "inside a quoted value");
+        assert!(at(&format!("{HEAD}:: box {{x=\"#src.right + |")).1.is_empty());
+        assert_eq!(at(&format!("{HEAD}::: callout {{title=\"My title\" |")).1, [".step", "kind=", "step="]);
         assert_eq!(at(&format!("{HEAD}- 項目 {{|")).1, [".step", "step="]);
         assert_eq!(at(&format!("{HEAD}12. 項目 {{|")).1, [".step", "step="]);
         // Inside a canvas.
@@ -402,7 +417,8 @@ mod tests {
         assert_eq!(at("---\naspect: |\n---\n").1, ["16:9", "4:3"]);
         assert!(at("---\ntitle: こん|\n---\n").1.is_empty());
         // The first line is the front matter's own fence, not a slide.
-        assert!(at("--- |\n").1.is_empty() || at("--- |\n").1.len() == 5);
+        assert!(at("--- |\n").1.is_empty());
+        assert!(at("|").1.is_empty());
     }
 
     #[test]

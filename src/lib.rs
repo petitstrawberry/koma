@@ -472,6 +472,11 @@ mod tests {
         let fonts = s.fonts.as_ref().unwrap().fonts.clone();
         let again = s.compile(&deck, &opts);
         assert_eq!(s.plugin_compiles(), 1, "the second build reuses the compiled plugin");
+        // Asking what can be typed uses the same compiled plugin, and leaves it for the next build.
+        let text = "---\nkoma: 1\n---\n\n::: q";
+        assert!(s.complete(text, text.len(), &deck).items.iter().any(|i| i.label == "qr"));
+        s.compile(&deck, &opts);
+        assert_eq!(s.plugin_compiles(), 1, "completion and builds share the compiled plugin");
         assert!(Arc::ptr_eq(&fonts, &s.fonts.as_ref().unwrap().fonts), "and the fonts");
         assert_eq!(first.report(false), again.report(false), "the same report, notes included");
         assert_eq!(again.outline.len(), 1);
