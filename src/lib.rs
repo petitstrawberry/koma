@@ -141,6 +141,11 @@ impl Output {
         Output { pdf: None, html: None, svg: Vec::new(), json: None, slides: 0, frames: 0, outline: Vec::new(), size: (0.0, 0.0), errors: diags.count(Severity::Error), warnings: diags.count(Severity::Warning), blocked: true, ran: false, inputs, src, diags }
     }
 
+    /// The deck's text as it was read, which the byte ranges point into.
+    pub fn text(&self) -> Option<&str> {
+        self.src.as_ref().map(|s| s.text.as_str())
+    }
+
     pub fn diagnostics(&self) -> Vec<Diagnostic> {
         self.diags
             .list
