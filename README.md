@@ -6,7 +6,7 @@ Markdown で書いたスライドを PDF・HTML・PNG などに出力します�
 
 [![koma で作ったスライドの例](docs/images/tour.png)](docs/tour.pdf)
 
-機能の紹介スライド: [PDF](docs/tour.pdf)（ソースは [`examples/tour.md`](examples/tour.md)）
+機能の紹介スライド: [PDF](docs/tour.pdf)（ソースは [`examples/tour.md`](examples/tour.md)。Marp・Slidev・Typst との違いもここにあります）
 
 - 実行ファイル 1 つで動きます。ビルドにも発表にも Node.js やブラウザのエンジン（Chromium）は要りません
 - PDF は koma が直接書き出します。HTML は外部ファイルを読まない 1 ファイルで、ブラウザで開けばそのまま発表できます
@@ -15,22 +15,8 @@ Markdown で書いたスライドを PDF・HTML・PNG などに出力します�
 - はみ出し・図の要素の重なり・未知の属性・文字のコントラスト不足などを、ソースの位置を示して報告します
 - 参照にラベルを付けると番号が自動で振られ、スライドの下に内容が並びます
 - コードの行強調、段階表示（ステップ）、図（canvas）、callout、段組み、日本語の行分割と約物の詰め
+- テーマは `default`・`plain`・`paper`・`dark` の 4 つ（`theme: paper` のように指定）
 - フォントを内蔵しているので、どの環境でも同じ見た目になります
-
-## ほかのツールとの違い
-
-| | koma | Marp | Slidev | Typst |
-|:--|:--|:--|:--|:--|
-| 書き方 | Markdown と属性 | Markdown と CSS | Markdown と Vue | Typst の言語 |
-| ビルドに必要なもの | koma だけ | Node.js（同梱した単体版もある） | Node.js | Typst だけ |
-| PDF の作り方 | 直接書き出す | インストール済みのブラウザで印刷 | Chromium（Playwright）で印刷 | 直接書き出す |
-| 発表の形式 | HTML 1 ファイル（サーバー不要）、PDF | HTML、PDF | Node.js のサーバー、またはビルドした Web アプリ | PDF |
-| ステップ表示 | HTML ではアニメーション、PDF ではページに展開 | HTML のみ | あり | パッケージ（Touying など）でページに展開 |
-| 数式 | LaTeX 記法、koma が組む | LaTeX 記法、ブラウザで MathJax・KaTeX | LaTeX 記法、ブラウザで KaTeX | Typst 独自の記法 |
-| はみ出し | ソースの位置つきで報告 | 報告しない | 報告しない | 次のページに送られる |
-| ソースでの計算 | なし（データだけ） | なし | JavaScript・Vue | Typst の言語で書ける |
-
-Typst はスライドに限らない組版システムで、koma はスライドだけを扱います。koma のソースには計算を書けません。その代わりに、どのスライドがどう配置されたかを koma がすべて把握していて、はみ出し、図の要素の重なり、文字の大きさ・コントラストを検査できます。
 
 ## インストール
 

@@ -8,7 +8,7 @@ const RUST: &[&str] = &["fn", "let", "mut", "pub", "struct", "enum", "impl", "tr
 const C: &[&str] = &["int", "char", "void", "return", "if", "else", "for", "while", "struct", "typedef", "static", "const", "unsigned", "long", "sizeof", "switch", "case", "break", "include", "define", "uint64_t", "uint32_t"];
 const PY: &[&str] = &["def", "class", "return", "if", "elif", "else", "for", "in", "import", "from", "as", "with", "while", "None", "True", "False", "lambda", "yield", "not", "and", "or"];
 
-pub fn runs(lang: Option<&str>, line: &str, size: f32, fg: Color) -> Vec<Run> {
+pub fn runs(lang: Option<&str>, line: &str, size: f32, fg: Color, dark: bool) -> Vec<Run> {
     let kw: &[&str] = match lang {
         Some("rust" | "rs") => RUST,
         Some("c" | "cpp" | "h") => C,
@@ -21,7 +21,11 @@ pub fn runs(lang: Option<&str>, line: &str, size: f32, fg: Color) -> Vec<Run> {
         None => "\u{0}",
     };
     let col = |hex: &str| Color::hex(hex).unwrap();
-    let (c_kw, c_str, c_com, c_num, c_ty) = (col("#a626a4"), col("#2c7a2c"), col("#666870"), col("#975400"), col("#2a6fb0"));
+    let (c_kw, c_str, c_com, c_num, c_ty) = if dark {
+        (col("#d29be0"), col("#9bcf87"), col("#8d939c"), col("#e6b36e"), col("#7db6ec"))
+    } else {
+        (col("#a626a4"), col("#2c7a2c"), col("#666870"), col("#975400"), col("#24649f"))
+    };
     let mut out: Vec<Run> = Vec::new();
     let push = |out: &mut Vec<Run>, text: &str, color: Color, bold: bool| {
         if text.is_empty() {

@@ -1,7 +1,6 @@
 ---
 koma: 1
 title: koma
-accent: #c8102e
 ---
 
 --- title
