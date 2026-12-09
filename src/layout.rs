@@ -249,10 +249,10 @@ impl<'a> Engine<'a> {
                 for (c, s) in n.children.iter().zip(&sizes) {
                     let (x, w) = cross_place(*cross, inner.x, inner.w, s.w);
                     let cr = Rect::new(x, y, w, s.h);
-                    if !reported && cr.bottom() > inner.bottom() + EPS {
+                    if !reported && cr.bottom() > inner.bottom() + n.frame.spill + EPS {
                         reported = true;
                         self.diags
-                            .error(c.span.or(n.span), format!("slide {}: content is {:.0}px taller than the space available; it overflows from here", self.slide, total - inner.h))
+                            .error(c.span.or(n.span), format!("slide {}: content is {:.0}px taller than the space available; it overflows from here", self.slide, total - inner.h - n.frame.spill))
                             .hint("split the slide or shorten it; wrapping the content in `::: fit` lets it shrink");
                     }
                     out.children.push(self.place(c, cr));
@@ -496,10 +496,10 @@ impl<'a> Engine<'a> {
         for ((c, r), cex) in n.children.iter().zip(&plan.rects).zip(&plan.ex) {
             let (x, w) = if c.frame.float.is_some() || r.w < inner.w { (r.x, r.w) } else { cross_place(cross, 0.0, inner.w, r.w) };
             let cr = Rect::new(inner.x + x, inner.y + dy + r.y, w, r.h);
-            if !reported && cr.bottom() > inner.bottom() + EPS && ex.is_empty() {
+            if !reported && cr.bottom() > inner.bottom() + n.frame.spill + EPS && ex.is_empty() {
                 reported = true;
                 self.diags
-                    .error(c.span.or(n.span), format!("slide {}: content is {:.0}px taller than the space available; it overflows from here", self.slide, plan.total - inner.h))
+                    .error(c.span.or(n.span), format!("slide {}: content is {:.0}px taller than the space available; it overflows from here", self.slide, plan.total - inner.h - n.frame.spill))
                     .hint("split the slide or shorten it; wrapping the content in `::: fit` lets it shrink");
             }
             out.children.push(self.place_ex(c, cr, cex));

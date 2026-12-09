@@ -301,6 +301,9 @@ const COMPONENTS: &[Component] = &[
     Component { name: "stack", flags: &["center"], keys: &["gap"], build: |b, x, c| b.c_stack(x, c) },
 ];
 
+/// How close to the slide's bottom edge content may come, in px.
+const EDGE: f32 = 24.0;
+
 pub(crate) const COMMON_FLAGS: &[&str] = &["step"];
 pub(crate) const COMMON_KEYS: &[&str] = &["step"];
 
@@ -425,12 +428,19 @@ impl<'a> Builder<'a> {
         }
         let band = if self.t.header_band && matches!(def.name, "default" | "two-col" | "center") { self.header_band(s) } else { None };
         let mut content = (def.build)(self, s).pad(self.t.pad);
+        // The margin under the content is there for the eye, not a wall:
+        // content may run into it, short of the slide's edge. What it then
+        // meets (the page number, the references) is for the checks to say.
+        content.frame.spill = (self.t.pad.bottom - EDGE).max(0.0);
         if band.is_some() {
             content.boxm.pad.top = 20.0;
         }
         if !s.refs.is_empty() {
             // The references take the bottom of the slide; the content gets the rest.
             content.boxm.pad.bottom = 14.0;
+            // Content too tall pushes the references down, into the margin
+            // under them: half of it may go.
+            content.frame.spill = 0.0;
             content.frame.flex = true;
             content.frame.grow = true;
             let st = Style { color: if self.on_accent { self.fg } else { self.t.muted }, ..self.style(FontId::Sans, self.t.small) };
@@ -445,11 +455,14 @@ impl<'a> Builder<'a> {
                 .collect();
             let foot = Node::vstack(Role::Group, 2.0, notes).pad(Edges { top: 0.0, right: 120.0, bottom: 24.0, left: self.t.pad.left });
             content = Node::vstack(Role::Group, 0.0, vec![content, foot]);
+            content.frame.spill = 12.0;
         }
         if let Some(band) = band {
             content.frame.flex = true;
             content.frame.grow = true;
+            let spill = content.frame.spill;
             content = Node::vstack(Role::Group, 0.0, vec![band, content]);
+            content.frame.spill = spill;
         }
         let mut root = Node::new(Role::Slide, Kind::Layer { h: Align::Stretch, v: Align::Stretch }).span(s.span);
         root.boxm.fill = Some(bg);
@@ -458,7 +471,7 @@ impl<'a> Builder<'a> {
         if show_num {
             let (font, color) = if self.t.num_bold { (FontId::SansBold, self.fg) } else { (FontId::Sans, if self.on_accent { self.fg } else { self.t.muted }) };
             let style = Style { font, size: self.t.small, color, bg: None, underline: false, rise: 0.0 };
-            let num = Node::new(Role::Decoration, Kind::Text(para(vec![Run::new(number.to_string(), style)], TextAlign::Right, 1.2)));
+            let num = Node::new(Role::PageNumber, Kind::Text(para(vec![Run::new(number.to_string(), style)], TextAlign::Right, 1.2)));
             let mut corner = Node::new(Role::Decoration, Kind::Layer { h: Align::End, v: Align::End }).pad(Edges { top: 0.0, right: 40.0, bottom: 26.0, left: 0.0 });
             corner.children.push(num);
             root.children.push(corner);

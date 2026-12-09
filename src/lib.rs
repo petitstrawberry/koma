@@ -66,6 +66,8 @@ pub struct Options {
     pub handout: bool,
     /// Produce the outputs even when the deck has errors.
     pub force: bool,
+    /// Warnings are errors: for a deck that must be clean before it goes out.
+    pub strict: bool,
 }
 
 /// One step of one slide, as SVG.
@@ -341,6 +343,11 @@ impl Session {
         }
         let ldeck = LDeck { size, title, meta, slides };
         lint::run(&ldeck, &mut diags);
+        if opts.strict {
+            for d in diags.list.iter_mut().filter(|d| d.severity == Severity::Warning) {
+                d.severity = Severity::Error;
+            }
+        }
 
         // Back end
         let blocked = diags.has_errors() && !opts.force;
@@ -526,7 +533,7 @@ mod tests {
         std::fs::create_dir_all(&root).unwrap();
         std::fs::write(root.join("old.toml"), "base = \"default\"\n[colors]\ncallout = [\"#111111\", \"#222222\", \"#333333\"]\n").unwrap();
         let mut s = Session::new(Search::default());
-        let opts = Options { formats: vec![Format::Json, Format::Html], handout: false, force: false };
+        let opts = Options { formats: vec![Format::Json, Format::Html], ..Default::default() };
         for theme in theme::THEMES.iter().copied().chain(["old.toml"]) {
             let deck = root.join("d.md");
             std::fs::write(&deck, format!("---\nkoma: 1\ntheme: {theme}\ndraft: true\n---\n\n## a\n\n::: callout {{kind=danger}}\n危険\n:::\n")).unwrap();
@@ -541,6 +548,42 @@ mod tests {
         std::fs::write(&deck, "---\nkoma: 1\n---\n\n## a\n").unwrap();
         let out = s.compile(&deck, &opts);
         assert!(!out.html.as_deref().unwrap().contains("koma:draft"), "not a draft unless it says so");
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// Content may run into the margin under it, short of the slide's edge;
+    /// meeting the page number there is a warning, and `strict` makes
+    /// warnings errors.
+    #[test]
+    fn the_bottom_margin_gives_a_little() {
+        let root = std::env::temp_dir().join(format!("koma-margin-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        // A theme whose text reaches under the page number.
+        std::fs::write(root.join("wide.toml"), "base = \"default\"\n[layout]\npadding = [60, 0, 64, 80]\n").unwrap();
+        let mut s = Session::new(Search::default());
+        let deck = root.join("d.md");
+        let mut build = |head: &str, items: usize, last: &str, strict: bool| {
+            let list: String = (1..items).map(|i| format!("- 項目 {i}\n")).collect();
+            std::fs::write(&deck, format!("---\nkoma: 1\n{head}---\n\n## 見出し\n\n{list}- {last}\n")).unwrap();
+            let out = s.compile(&deck, &Options { strict, ..Default::default() });
+            (out.errors, out.warnings, out.report(false))
+        };
+        // Ten items are 12px taller than the content box: into the margin, and fine.
+        let (errors, warnings, report) = build("", 10, "最後", false);
+        assert_eq!((errors, warnings), (0, 0), "{report}");
+        // Eleven come within 24px of the edge.
+        let (errors, _, report) = build("", 11, "最後", false);
+        assert!(errors == 1 && report.contains("26px taller"), "{report}");
+        // In the margin, a line that reaches the page number.
+        let long = "右下のページ番号まで届く長い行です。".repeat(4) + "さらに続きます";
+        let (errors, warnings, report) = build("theme: wide.toml\nfont-size: 29\n", 10, &long, false);
+        assert!(errors == 0 && warnings == 1 && report.contains("runs into the page number"), "{report}");
+        let (errors, warnings, report) = build("theme: wide.toml\nfont-size: 29\n", 10, &long, true);
+        assert_eq!((errors, warnings), (1, 0), "{report}");
+        // The same line clear of the margin meets nothing.
+        let (errors, warnings, report) = build("theme: wide.toml\nfont-size: 29\n", 8, &long, false);
+        assert_eq!((errors, warnings), (0, 0), "{report}");
         std::fs::remove_dir_all(&root).unwrap();
     }
 }

@@ -40,6 +40,8 @@ pub enum Role {
     /// A display formula.
     Formula,
     Decoration,
+    /// The slide's number, in its corner.
+    PageNumber,
     Group,
 }
 
@@ -173,6 +175,10 @@ pub struct Frame {
     /// As wide as the room it is offered: where a plugin's component goes,
     /// laid out once to learn its width before the plugin draws it.
     pub wide: bool,
+    /// How far below its own box a vertical stack's content may run before
+    /// that is an error: the slide's content may use part of the margin
+    /// under it.
+    pub spill: f32,
 }
 
 /// A figure floated to one side: it takes no height of its own, and the

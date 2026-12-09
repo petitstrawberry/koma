@@ -16,6 +16,7 @@ struct Args {
     formats: Vec<String>,
     handout: bool,
     force: bool,
+    strict: bool,
     port: u16,
     theme: Option<String>,
 }
@@ -24,7 +25,7 @@ const FORMATS: &[&str] = &["pdf", "html", "svg", "png", "json"];
 
 fn usage() -> ExitCode {
     eprintln!(
-        "usage: koma <build|check|watch> <deck.md> [-o DIR] [--pdf] [--html] [--svg] [--png] [--json] [--handout] [--force]\n\
+        "usage: koma <build|check|watch> <deck.md> [-o DIR] [--pdf] [--html] [--svg] [--png] [--json] [--handout] [--force] [--strict]\n\
        koma watch <deck.md> [--pdf] [--html] [--port N]\n\
        koma new <deck.md> [--theme NAME]\n\
        koma theme [NAME]\n\
@@ -41,7 +42,8 @@ fn usage() -> ExitCode {
                  --pdf   open the PDF in the system viewer\n\
                  --html  serve the HTML and open it in the browser; it reloads itself\n\n\
          --handout  one page per slide (its final step) in PDF/SVG/PNG\n\
-         --force    write outputs even when there are errors"
+         --force    write outputs even when there are errors\n\
+         --strict   warnings are errors"
     );
     ExitCode::from(2)
 }
@@ -49,12 +51,13 @@ fn usage() -> ExitCode {
 fn parse_args() -> Option<Args> {
     let mut it = std::env::args().skip(1);
     let cmd = it.next()?;
-    let mut a = Args { cmd, input: PathBuf::new(), out: None, formats: vec![], handout: false, force: false, port: 8000, theme: None };
+    let mut a = Args { cmd, input: PathBuf::new(), out: None, formats: vec![], handout: false, force: false, strict: false, port: 8000, theme: None };
     while let Some(x) = it.next() {
         match x.as_str() {
             "-o" => a.out = Some(PathBuf::from(it.next()?)),
             "--handout" => a.handout = true,
             "--force" => a.force = true,
+            "--strict" => a.strict = true,
             "--port" => a.port = it.next()?.parse().ok()?,
             "--theme" => a.theme = Some(it.next()?),
             f if f.starts_with("--") && FORMATS.contains(&&f[2..]) => a.formats.push(f[2..].to_string()),
@@ -279,7 +282,7 @@ fn compile_in(session: &mut Session, args: &Args, live: bool) -> Outcome {
                 v
             })
     };
-    let mut out = session.compile(&args.input, &Options { formats, handout: args.handout, force: args.force });
+    let mut out = session.compile(&args.input, &Options { formats, handout: args.handout, force: args.force, strict: args.strict });
     let mut produced = Vec::new();
     let mut failed = Vec::new();
     let has_outputs = out.pdf.is_some() || out.html.is_some() || out.json.is_some() || !out.svg.is_empty();
@@ -367,7 +370,7 @@ mod tests {
         for th in theme::THEMES {
             let input = dir.join(format!("talk-{th}.md"));
             let _ = std::fs::remove_file(&input);
-            let a = Args { cmd: "new".into(), input: input.clone(), out: None, formats: vec![], handout: false, force: false, port: 0, theme: Some(th.to_string()), };
+            let a = Args { cmd: "new".into(), input: input.clone(), out: None, formats: vec![], handout: false, force: false, strict: false, port: 0, theme: Some(th.to_string()), };
             assert_eq!(new_deck(&a), ExitCode::SUCCESS);
             assert_eq!(new_deck(&a), ExitCode::from(1), "must not overwrite");
             let c = Args { cmd: "check".into(), ..a };
@@ -388,7 +391,7 @@ mod tests {
         std::fs::write(root.join("styles/talk.toml"), "base = \"lab\"\n").unwrap();
         let input = deck_dir.join("index.md");
         std::fs::write(&input, "---\nkoma: 1\naspect: 4:3\ndate: 2026-12-09\nevent: a meetup\n---\n\n## x\n").unwrap();
-        let a = Args { cmd: "build".into(), input, out: Some(root.join("out")), formats: vec!["json".into()], handout: false, force: false, port: 0, theme: None };
+        let a = Args { cmd: "build".into(), input, out: Some(root.join("out")), formats: vec!["json".into()], handout: false, force: false, strict: false, port: 0, theme: None };
         let o = compile(&a, false);
         assert!(o.log.contains("0 error(s), 0 warning(s)"), "{}", o.log);
         assert!(o.log.contains("talk.toml, based on lab (built-in)"), "{}", o.log);
@@ -413,7 +416,7 @@ mod tests {
         let input = root.join("deck.md");
         let deck = "---\nkoma: 1\n---\n\n## a\n\n::: qr {data=\"https://example.com\" #code .step}\n:::\n\n::: qrcode {data=x #renamed}\n:::\n\n---\n\n## b\n\n::: chart.bar\n| k | v |\n|--|--|\n| one | 3 |\n| two | 1 |\n\nCaption here\n:::\n\n::: chart.bar {data=sales.csv}\n:::\n\n---\n\n::: columns\n::: col\n::: chart.bar\n| k | v |\n|--|--|\n| a long label | 47 |\n| b | 12 |\n:::\n:::\n::: col\nright\n:::\n:::\n";
         std::fs::write(&input, deck).unwrap();
-        let a = Args { cmd: "build".into(), input: input.clone(), out: Some(root.join("out")), formats: vec!["json".into()], handout: false, force: false, port: 0, theme: None };
+        let a = Args { cmd: "build".into(), input: input.clone(), out: Some(root.join("out")), formats: vec!["json".into()], handout: false, force: false, strict: false, port: 0, theme: None };
         let o = compile(&a, false);
         assert!(o.log.contains("0 error(s), 0 warning(s)"), "{}", o.log);
         assert!(o.log.contains("plugins: chart ("), "{}", o.log);
@@ -453,7 +456,7 @@ mod tests {
         std::fs::write(root.join("data/hello.txt"), "hi from data").unwrap();
         let probe = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/plugins/probe.wasm");
         let input = root.join("deck.md");
-        let a = Args { cmd: "build".into(), input: input.clone(), out: Some(root.join("out")), formats: vec!["json".into()], handout: false, force: true, port: 0, theme: None };
+        let a = Args { cmd: "build".into(), input: input.clone(), out: Some(root.join("out")), formats: vec!["json".into()], handout: false, force: true, strict: false, port: 0, theme: None };
         // What the probe answers for `.flag`, or its error.
         let run = |grants: &str, flag: &str| -> String {
             std::fs::write(root.join("koma.toml"), format!("[plugins.probe]\nfile = {:?}\n{grants}", probe.display().to_string())).unwrap();
@@ -505,7 +508,7 @@ mod tests {
         let deck = "---\nkoma: 1\n---\n\n## 回り込み\n\n![](b.png){.right width=0.4}\n\n- 画像の横にある項目は、全幅なら一行に収まる長さでも折り返す\n\n```rust\nlet a_line_of_code_that_is_much_too_wide_for_the_room_beside = 1;\n```\n\n後ろの段落\n";
         let input = dir.join("f.md");
         std::fs::write(&input, deck).unwrap();
-        let a = Args { cmd: "build".into(), input, out: Some(dir.join("out")), formats: vec!["json".into()], handout: false, force: false, port: 0, theme: None };
+        let a = Args { cmd: "build".into(), input, out: Some(dir.join("out")), formats: vec!["json".into()], handout: false, force: false, strict: false, port: 0, theme: None };
         let o = compile(&a, false);
         assert!(o.log.contains("0 error(s), 0 warning(s)"), "{}", o.log);
         let j: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(dir.join("out/f.layout.json")).unwrap()).unwrap();
