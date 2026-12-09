@@ -27,7 +27,7 @@
       "match": "^(---)[ \\t]+(?:([A-Za-z][\\w-]*))?[ \\t]*(\\{.*\\})?[ \\t]*$",
       "captures": {
         "1": {
-          "name": "punctuation.separator.slide.koma keyword.control.slide.koma"
+          "name": "meta.separator.markdown"
         },
         "2": {
           "name": "entity.name.function.layout.koma"
