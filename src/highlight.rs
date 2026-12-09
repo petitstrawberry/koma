@@ -8,7 +8,8 @@ const RUST: &[&str] = &["fn", "let", "mut", "pub", "struct", "enum", "impl", "tr
 const C: &[&str] = &["int", "char", "void", "return", "if", "else", "for", "while", "struct", "typedef", "static", "const", "unsigned", "long", "sizeof", "switch", "case", "break", "include", "define", "uint64_t", "uint32_t"];
 const PY: &[&str] = &["def", "class", "return", "if", "elif", "else", "for", "in", "import", "from", "as", "with", "while", "None", "True", "False", "lambda", "yield", "not", "and", "or"];
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Palette {
     Light,
     Dark,

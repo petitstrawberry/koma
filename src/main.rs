@@ -17,6 +17,7 @@ mod sem;
 mod source;
 mod text;
 mod theme;
+mod theme_file;
 mod view;
 mod watch;
 
@@ -123,11 +124,18 @@ fn template(title: &str, theme: &str) -> String {
 
 fn new_deck(args: &Args) -> ExitCode {
     let theme = args.theme.as_deref().unwrap_or("default");
-    if !theme::THEMES.contains(&theme) {
+    let path = &args.input;
+    if theme_file::is_path(theme) {
+        // The deck names the file relative to itself.
+        let dir = path.parent().map(Path::to_path_buf).unwrap_or_default();
+        if !dir.join(theme).is_file() {
+            eprintln!("error: there is no theme file {}\n  = hint: a theme file is named relative to the deck", dir.join(theme).display());
+            return ExitCode::from(1);
+        }
+    } else if !theme::THEMES.contains(&theme) {
         eprintln!("error: there is no theme `{theme}`\n  = hint: {}", source::hint_for(theme, theme::THEMES));
         return ExitCode::from(1);
     }
-    let path = &args.input;
     let title = path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
     let file = std::fs::OpenOptions::new().write(true).create_new(true).open(path);
     let mut file = match file {
@@ -176,8 +184,9 @@ fn compile(args: &Args, live: bool) -> Outcome {
 
     // Front end
     let deck = parse::parse(&src, &mut diags);
-    let tokens = theme::tokens_from_config(&deck, &mut diags);
     let base_dir = args.input.parent().map(Path::to_path_buf).unwrap_or_default();
+    let (tokens, theme_files) = theme::tokens_from_config(&deck, &base_dir, &mut diags);
+    inputs.extend(theme_files);
     let mut req = text::FontRequest {
         sans: tokens.font.clone(),
         mono: tokens.font_mono.clone(),

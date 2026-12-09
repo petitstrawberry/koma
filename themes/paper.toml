@@ -1,0 +1,17 @@
+# 生成り色の地に茶のアクセント。見出しは明朝。
+
+[colors]
+bg = "#fbf9f4"
+fg = "#2a2622"
+muted = "#6b645b"
+accent = "#9a3b17"
+code-bg = "#f1ece2"
+rule = "#e2dbcd"
+
+[text]
+heading-font = "serif"
+
+[style]
+title-bar = false
+section-fill = false
+bullet = "•"

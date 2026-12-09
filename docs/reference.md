@@ -91,7 +91,7 @@ accent: #c8102e
 | キー | 値 | 既定 |
 |:--|:--|:--|
 | `koma` | 記法のバージョン。今は `1` | なし（警告） |
-| `theme` | テーマ。`default`・`plain`・`paper`・`dark`・`github`（[テーマ](#テーマ)） | `default` |
+| `theme` | テーマ。`default`・`plain`・`paper`・`dark`・`github`・`lab`、またはテーマファイルのパス（[テーマ](#テーマ)） | `default` |
 | `title` | デッキのタイトル（PDF の文書タイトル、HTML の `<title>`） | ファイル名 |
 | `aspect` | `16:9`（1280×720）または `4:3`（960×720） | `16:9` |
 | `accent` | アクセント色 `#rrggbb` | テーマによる |
@@ -117,8 +117,44 @@ accent: #c8102e
 | `paper` | 生成り色の地、アクセントは茶（`#9a3b17`）。見出しは明朝、飾りの線なし |
 | `dark` | 黒に近い地、アクセントは橙（`#f0a24f`）。コードの色と callout も暗い地に合わせる |
 | `github` | GitHub の Markdown 表示に近い見た目。アクセントは青（`#0969da`）、`#`・`##` の下に線、callout は背景なしで左端の線だけ、コードの色も GitHub に合わせる |
+| `lab` | 白地にグレー（`#4b4b4b`）。スライド先頭の `#`・`##` はグレーの帯になって上端に付く。表紙は見出しを左、段落を右に寄せる。コードは角の丸みなしで GitHub の色、ページ番号は太字 |
 
 ![テーマの比較](images/themes.png)
+
+### テーマファイル
+
+テーマは TOML のファイルでも書けます。デッキからの相対パスで指定します。
+
+```md
+---
+koma: 1
+theme: ./styles/talk.toml
+---
+```
+
+`base` で別のテーマを土台にすると、変えたい値だけを書けば済みます。`base` には組み込みのテーマ名か、そのファイルからの相対パスを書きます。`base` を書かなければ `default` の値から始まります。
+
+```toml
+# styles/talk.toml
+base = "lab"
+
+[colors]
+accent = "#1f5f8b"
+```
+
+組み込みのテーマも同じ形式のファイルです（リポジトリの `themes/`）。書けるキーと既定値は [`themes/default.toml`](../themes/default.toml) にすべて載っています。
+
+| 表 | キー |
+|:--|:--|
+| `[colors]` | `bg` `fg` `muted` `accent` `code-bg` `rule` `mark`（`#rrggbb`）、`callout`（note・tip・warn の 3 色の配列） |
+| `[text]` | `body` `h1` `h2` `h3` `code` `small`（px）、`line-height`、`heading-font`（`sans` / `serif`）、`code-palette`（`light` / `dark` / `github`） |
+| `[layout]` | `padding`（上・右・下・左の配列）、`gap` |
+| `[style]` | `title-bar` `section-fill` `bullet-accent` `heading-rule` `callout-fill` `header-band`（`true` / `false`）、`bullet` `sub-bullet`（記号）、`code-radius`、`title-align`（`left` / `right`）、`page-number`（`normal` / `bold`） |
+
+- 背景が暗い色なら、コードの色と callout は自動で暗い地向けになります
+- 知らないキーや色の書き間違いは、ファイルの行と列を示して報告します
+- デッキ設定の `accent`・`bg`・`fg`・`font-size` は、テーマファイルの値より優先されます
+- `koma watch` はテーマファイルの変更でも再ビルドします
 
 ## スライドとレイアウト
 

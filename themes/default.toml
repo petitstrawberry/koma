@@ -1,0 +1,41 @@
+# koma の既定のテーマ。ほかのテーマも、base を書かなければこの値から始まる。
+# 自分のテーマを作るときは、このファイルを写して書き換えるか、
+# base = "default" として変えたい値だけを書く。
+
+[colors]
+bg = "#ffffff"
+fg = "#1c1e21"
+muted = "#686d76"
+accent = "#c8102e"
+code-bg = "#f5f4f0"
+rule = "#e3e1dc"
+mark = "#ffe58a"
+callout = ["#2f6fde", "#1f8a4c", "#b86e00"]   # note, tip, warn
+
+[text]
+body = 30
+h1 = 52
+h2 = 44
+h3 = 34
+code = 23
+small = 18
+line-height = 1.45
+heading-font = "sans"     # sans | serif
+code-palette = "light"    # light | dark | github
+
+[layout]
+padding = [60, 80, 64, 80]   # 上, 右, 下, 左
+gap = 26
+
+[style]
+title-bar = true          # 表紙の見出しの上にアクセント色の短い線
+section-fill = true       # 章の扉をアクセント色で塗る
+bullet = "●"
+sub-bullet = "–"
+bullet-accent = true      # 箇条書きの記号をアクセント色にする
+heading-rule = false      # # と ## の下に線
+callout-fill = true       # callout に薄い背景
+code-radius = 12
+header-band = false       # 先頭の # / ## をスライド上端の帯にする
+title-align = "left"      # 表紙の段落: left | right
+page-number = "normal"    # normal | bold

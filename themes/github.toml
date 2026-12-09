@@ -1,0 +1,21 @@
+# GitHub の Markdown 表示に近い見た目。
+
+[colors]
+fg = "#1f2328"
+muted = "#59636e"
+accent = "#0969da"
+code-bg = "#f6f8fa"
+rule = "#d1d9e0"
+mark = "#fff8c5"
+callout = ["#0969da", "#1a7f37", "#9a6700"]
+
+[text]
+code-palette = "github"
+
+[style]
+title-bar = false
+section-fill = false
+bullet = "•"
+bullet-accent = false
+heading-rule = true
+callout-fill = false

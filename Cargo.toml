@@ -17,7 +17,9 @@ imagesize = "0.15.0"
 krilla = "0.8.2"
 krilla-svg = "0.8.1"
 rustybuzz = "0.20.1"
+serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
+toml = { version = "1.2.3", default-features = false, features = ["parse", "serde"] }
 unicode-linebreak = "0.1.5"
 unicode-width = "0.2.3"
 usvg = "0.47"

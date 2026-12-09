@@ -1,0 +1,14 @@
+# 白地に青のアクセント。飾りの線なし。
+
+[colors]
+fg = "#1a1a1a"
+muted = "#666a70"
+accent = "#1f5fbf"
+code-bg = "#f3f4f6"
+rule = "#e1e3e7"
+
+[style]
+title-bar = false
+section-fill = false
+bullet = "–"
+bullet-accent = false

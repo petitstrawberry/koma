@@ -15,7 +15,7 @@ Markdown で書いたスライドを PDF・HTML・PNG などに出力します�
 - はみ出し・図の要素の重なり・未知の属性・文字のコントラスト不足などを、ソースの位置を示して報告します
 - 参照にラベルを付けると番号が自動で振られ、スライドの下に内容が並びます
 - コードの行強調、段階表示（ステップ）、図（canvas）、callout、段組み、日本語の行分割・約物の詰め・和欧間のアキ
-- テーマは `default`・`plain`・`paper`・`dark`・`github` の 5 つ（`theme: github` のように指定）
+- テーマは `default`・`plain`・`paper`・`dark`・`github`・`lab` の 6 つ（`theme: github` のように指定）。TOML のファイルで自分のテーマも作れます
 - フォントを内蔵しているので、どの環境でも同じ見た目になります
 
 ## 試す
@@ -97,6 +97,7 @@ Markdown → Semantic IR (sem.rs) → view tree (view.rs) → Layout IR (lir.rs)
 |:--|:--|
 | `parse.rs` | Markdown の解析、ステップと参照番号の割り当て |
 | `theme.rs` | レイアウトとコンポーネント |
+| `theme_file.rs` / `themes/` | テーマファイル（TOML）の読み込みと、組み込みのテーマ |
 | `text.rs` | フォント、シェーピング、行分割 |
 | `math/` | 数式の解析と組版 |
 | `layout.rs` | 大きさと位置の決定 |

@@ -47,7 +47,7 @@ pub struct Tokens {
     /// Section slides take the accent as their background.
     pub section_fill: bool,
     /// Marker of first-level bullet items, and whether it takes the accent.
-    pub bullet: &'static str,
+    pub bullet: String,
     pub bullet_accent: bool,
     /// Light text on a dark background (code colours, callouts).
     pub dark: bool,
@@ -59,6 +59,16 @@ pub struct Tokens {
     pub code_palette: crate::highlight::Palette,
     /// Callout colours: note, tip, warn.
     pub callout: [Color; 3],
+    /// Marker of nested bullet items.
+    pub sub_bullet: String,
+    /// Corner radius of code blocks.
+    pub code_radius: f32,
+    /// A slide's leading `#` or `##` heading becomes a band in the accent colour across its top.
+    pub header_band: bool,
+    /// Page numbers in bold, in the text colour.
+    pub num_bold: bool,
+    /// The title slide sets its paragraphs flush right, under a heading in the accent colour.
+    pub title_right: bool,
 }
 
 impl Tokens {
@@ -67,70 +77,9 @@ impl Tokens {
         let dark_text = if self.dark { self.bg } else { self.fg };
         if Color::WHITE.contrast(self.accent) >= dark_text.contrast(self.accent) { Color::WHITE } else { dark_text }
     }
-
-    fn apply_theme(&mut self, name: &str) -> bool {
-        let c = |h: &str| Color::hex(h).unwrap();
-        match name {
-            "default" => {}
-            "plain" => {
-                self.fg = c("#1a1a1a");
-                self.muted = c("#666a70");
-                self.accent = c("#1f5fbf");
-                self.code_bg = c("#f3f4f6");
-                self.rule = c("#e1e3e7");
-                self.title_bar = false;
-                self.section_fill = false;
-                self.bullet = "–";
-                self.bullet_accent = false;
-            }
-            "paper" => {
-                self.bg = c("#fbf9f4");
-                self.fg = c("#2a2622");
-                self.muted = c("#6b645b");
-                self.accent = c("#9a3b17");
-                self.code_bg = c("#f1ece2");
-                self.rule = c("#e2dbcd");
-                self.heading_font = FontId::Serif;
-                self.title_bar = false;
-                self.section_fill = false;
-                self.bullet = "•";
-            }
-            "dark" => {
-                self.bg = c("#16181c");
-                self.fg = c("#e7e5e0");
-                self.muted = c("#9ba0a8");
-                self.accent = c("#f0a24f");
-                self.code_bg = c("#212429");
-                self.rule = c("#33373e");
-                self.mark = c("#6a5410");
-                self.section_fill = false;
-                self.dark = true;
-                self.code_palette = crate::highlight::Palette::Dark;
-                self.callout = [c("#79a8f0"), c("#62c28c"), c("#e5a54e")];
-            }
-            "github" => {
-                self.fg = c("#1f2328");
-                self.muted = c("#59636e");
-                self.accent = c("#0969da");
-                self.code_bg = c("#f6f8fa");
-                self.rule = c("#d1d9e0");
-                self.mark = c("#fff8c5");
-                self.title_bar = false;
-                self.section_fill = false;
-                self.bullet = "•";
-                self.bullet_accent = false;
-                self.heading_rule = true;
-                self.callout_fill = false;
-                self.code_palette = crate::highlight::Palette::GitHub;
-                self.callout = [c("#0969da"), c("#1a7f37"), c("#9a6700")];
-            }
-            _ => return false,
-        }
-        true
-    }
 }
 
-pub const THEMES: &[&str] = &["default", "plain", "paper", "dark", "github"];
+pub const THEMES: &[&str] = &["default", "plain", "paper", "dark", "github", "lab"];
 
 impl Default for Tokens {
     fn default() -> Tokens {
@@ -163,25 +112,35 @@ impl Default for Tokens {
             heading_font: FontId::SansBold,
             title_bar: true,
             section_fill: true,
-            bullet: "●",
+            bullet: "●".into(),
             bullet_accent: true,
             dark: false,
             heading_rule: false,
             callout_fill: true,
             code_palette: crate::highlight::Palette::Light,
             callout: [Color::hex("#2f6fde").unwrap(), Color::hex("#1f8a4c").unwrap(), Color::hex("#b86e00").unwrap()],
+            sub_bullet: "–".into(),
+            code_radius: 12.0,
+            header_band: false,
+            num_bold: false,
+            title_right: false,
         }
     }
 }
 
 const CONFIG_KEYS: &[&str] = &["koma", "theme", "title", "aspect", "accent", "bg", "fg", "font-size", "paginate", "font", "font-mono", "font-math", "font-serif", "font-regular", "font-bold"];
 
-pub fn tokens_from_config(deck: &Deck, diags: &mut Diags) -> Tokens {
+/// The deck's tokens, and the theme files they were read from.
+pub fn tokens_from_config(deck: &Deck, base_dir: &std::path::Path, diags: &mut Diags) -> (Tokens, Vec<PathBuf>) {
     let mut t = Tokens::default();
+    let mut files = Vec::new();
     // The theme sets defaults that the other keys then override, wherever they stand.
     for e in deck.config.iter().filter(|e| e.key == "theme") {
-        if !t.apply_theme(&e.value) {
-            diags.error(e.span, format!("there is no theme `{}`", e.value)).hint(hint_for(&e.value, THEMES));
+        if let Err(err) = crate::theme_file::load(&e.value, base_dir, &mut t, &mut files) {
+            let d = diags.error(e.span, err.message);
+            if let Some(h) = err.hint {
+                d.hint(h);
+            }
         }
     }
     for e in &deck.config {
@@ -254,7 +213,7 @@ pub fn tokens_from_config(deck: &Deck, diags: &mut Diags) -> Tokens {
             .warn(None, "the deck does not declare that it is written for koma")
             .hint(format!("add `koma: {KOMA_SYNTAX}` to the front matter, the `---` block at the top of the file"));
     }
-    t
+    (t, files)
 }
 
 /// The version of the deck language this build reads; decks declare it as `koma: 1`.
@@ -307,6 +266,8 @@ pub struct Builder<'a> {
     slide_no: usize,
     /// The slide's background is the accent (filled section slides).
     on_accent: bool,
+    /// Leading blocks of the slide already drawn outside its layout (the header band).
+    skip: usize,
 }
 
 pub struct BuiltSlide {
@@ -319,7 +280,7 @@ pub struct BuiltSlide {
 impl<'a> Builder<'a> {
     pub fn new(t: Tokens, diags: &'a mut Diags, base_dir: PathBuf, fontdb: Arc<usvg::fontdb::Database>) -> Builder<'a> {
         let fg = t.fg;
-        Builder { t, diags, base_dir, fontdb, images: Default::default(), fg, scale: 1.0, collect_ids: true, ids: HashSet::new(), slide_no: 0, on_accent: false }
+        Builder { t, diags, base_dir, fontdb, images: Default::default(), fg, scale: 1.0, collect_ids: true, ids: HashSet::new(), slide_no: 0, on_accent: false, skip: 0 }
     }
 
     pub fn build_slide(&mut self, s: &Slide, number: usize) -> BuiltSlide {
@@ -328,6 +289,7 @@ impl<'a> Builder<'a> {
         self.fg = self.t.fg;
         self.scale = 1.0;
         self.on_accent = false;
+        self.skip = 0;
         let sp = s.attrs.span.unwrap_or(s.span);
         check_attrs(self.diags, &s.attrs, sp, "a slide", &["nonum"], &["bg", "ratio"]);
         let name = s.layout.as_ref().map_or("default", |(n, _)| n.as_str());
@@ -354,7 +316,11 @@ impl<'a> Builder<'a> {
                 }
             }
         }
+        let band = if self.t.header_band && matches!(def.name, "default" | "two-col" | "center") { self.header_band(s) } else { None };
         let mut content = (def.build)(self, s).pad(self.t.pad);
+        if band.is_some() {
+            content.boxm.pad.top = 20.0;
+        }
         if !s.refs.is_empty() {
             // The references take the bottom of the slide; the content gets the rest.
             content.boxm.pad.bottom = 14.0;
@@ -373,12 +339,18 @@ impl<'a> Builder<'a> {
             let foot = Node::vstack(Role::Group, 2.0, notes).pad(Edges { top: 0.0, right: 120.0, bottom: 24.0, left: self.t.pad.left });
             content = Node::vstack(Role::Group, 0.0, vec![content, foot]);
         }
+        if let Some(band) = band {
+            content.frame.flex = true;
+            content.frame.grow = true;
+            content = Node::vstack(Role::Group, 0.0, vec![band, content]);
+        }
         let mut root = Node::new(Role::Slide, Kind::Layer { h: Align::Stretch, v: Align::Stretch }).span(s.span);
         root.boxm.fill = Some(bg);
         root.children.push(content);
         let show_num = self.t.paginate && !s.attrs.has("nonum") && def.name != "title";
         if show_num {
-            let style = Style { font: FontId::Sans, size: self.t.small, color: if self.on_accent { self.fg } else { self.t.muted }, bg: None, underline: false, rise: 0.0 };
+            let (font, color) = if self.t.num_bold { (FontId::SansBold, self.fg) } else { (FontId::Sans, if self.on_accent { self.fg } else { self.t.muted }) };
+            let style = Style { font, size: self.t.small, color, bg: None, underline: false, rise: 0.0 };
             let num = Node::new(Role::Decoration, Kind::Text(para(vec![Run::new(number.to_string(), style)], TextAlign::Right, 1.2)));
             let mut corner = Node::new(Role::Decoration, Kind::Layer { h: Align::End, v: Align::End }).pad(Edges { top: 0.0, right: 40.0, bottom: 26.0, left: 0.0 });
             corner.children.push(num);
@@ -391,15 +363,43 @@ impl<'a> Builder<'a> {
         BuiltSlide { root, bg, layout: def.name.to_string(), title }
     }
 
+    /// The slide's leading `#` or `##` heading, drawn as a band across its top.
+    fn header_band(&mut self, s: &Slide) -> Option<Node> {
+        let b = s.blocks.first()?;
+        let BlockKind::Heading { level, text } = &b.kind else { return None };
+        if *level > 2 {
+            return None;
+        }
+        check_attrs(self.diags, &b.attrs, b.span, "a heading", &[], &[]);
+        self.skip = 1;
+        let st = Style { color: self.t.on_accent(), ..self.style(self.t.heading_font, self.t.body) };
+        let mut n = self.text_node(Role::Heading(*level), text, st, TextAlign::Left, 1.25, b);
+        let (key, op) = (n.key.take(), std::mem::replace(&mut n.op, Timeline::constant()));
+        let mut band = Node::new(Role::Group, Kind::Layer { h: Align::Stretch, v: Align::Center })
+            .fill(self.t.accent)
+            .pad(Edges { top: 10.0, right: 28.0, bottom: 10.0, left: 28.0 })
+            .span(b.span)
+            .key(key)
+            .op(op);
+        band.frame.h = Some(70.0);
+        band.children.push(n);
+        Some(band)
+    }
+
+    /// The blocks a layout lays out: all but those drawn around it.
+    fn body<'s>(&self, s: &'s Slide) -> &'s [Block] {
+        &s.blocks[self.skip..]
+    }
+
     // ---------------------------------------------------------------- layouts
 
     fn layout_default(&mut self, s: &Slide) -> Node {
-        let kids = self.blocks(&s.blocks);
+        let kids = self.blocks(self.body(s));
         Node::vstack(Role::Group, self.t.gap, kids)
     }
 
     fn layout_center(&mut self, s: &Slide) -> Node {
-        let kids = self.blocks(&s.blocks);
+        let kids = self.blocks(self.body(s));
         let mut n = Node::vstack(Role::Group, self.t.gap, kids);
         n.kind = Kind::Stack { axis: Axis::V, gap: self.t.gap, cross: Align::Center, main: Align::Center };
         n
@@ -422,8 +422,19 @@ impl<'a> Builder<'a> {
                         barwrap.boxm.pad.bottom = 12.0;
                         kids.push(barwrap);
                     }
+                    if self.t.title_right {
+                        let style = Style { color: self.t.accent, ..self.style(self.t.heading_font, 44.0) };
+                        let mut n = balanced(self.text_node(Role::Title, text, style, TextAlign::Left, 1.25, b));
+                        n.boxm.pad.bottom = 40.0;
+                        kids.push(n);
+                        continue;
+                    }
                     let style = self.style(self.t.heading_font, 68.0);
                     kids.push(balanced(self.text_node(Role::Title, text, style, TextAlign::Left, 1.25, b)));
+                }
+                BlockKind::Paragraph(text) if seen_heading && self.t.title_right => {
+                    let style = self.style(FontId::Sans, self.t.body);
+                    kids.push(self.text_node(Role::Subtitle, text, style, TextAlign::Right, 1.4, b));
                 }
                 BlockKind::Paragraph(text) if seen_heading => {
                     let first_para = !kids.iter().any(|k: &Node| k.role == Role::Subtitle);
@@ -441,8 +452,9 @@ impl<'a> Builder<'a> {
         if !seen_heading {
             self.diags.error(s.layout.as_ref().map(|l| l.1), "the `title` layout needs a heading");
         }
-        let mut n = Node::vstack(Role::Group, 10.0, kids);
-        n.kind = Kind::Stack { axis: Axis::V, gap: 10.0, cross: Align::Stretch, main: Align::Center };
+        let gap = if self.t.title_right { 16.0 } else { 10.0 };
+        let mut n = Node::vstack(Role::Group, gap, kids);
+        n.kind = Kind::Stack { axis: Axis::V, gap, cross: Align::Stretch, main: Align::Center };
         n
     }
 
@@ -473,7 +485,7 @@ impl<'a> Builder<'a> {
         let mut heading = None;
         let mut left = None;
         let mut right = None;
-        for b in &s.blocks {
+        for b in self.body(s) {
             match &b.kind {
                 BlockKind::Heading { .. } if heading.is_none() && left.is_none() => heading = self.block(b),
                 BlockKind::Container { name, children, .. } if name == "left" || name == "right" => {
@@ -604,7 +616,7 @@ impl<'a> Builder<'a> {
                 Node::vstack(Role::Code, 0.0, kids)
                     .pad(Edges::xy(28.0 * self.scale, 20.0 * self.scale))
                     .fill(t.code_bg)
-                    .radius(12.0)
+                    .radius(t.code_radius)
                     .span(b.span)
                     .key(key)
                     .op(appear(b.step))
@@ -713,8 +725,8 @@ impl<'a> Builder<'a> {
         let mut kids = Vec::new();
         for (i, it) in items.iter().enumerate() {
             check_attrs(self.diags, &it.attrs, it.span, "a list item", &[], &[]);
-            let marker_text = if ordered { format!("{}.", i + 1) } else { if depth == 0 { t.bullet.into() } else { "–".into() } };
-            let dot = !ordered && depth == 0 && t.bullet == "●";
+            let marker_text = if ordered { format!("{}.", i + 1) } else { if depth == 0 { t.bullet.clone() } else { t.sub_bullet.clone() } };
+            let dot = !ordered && matches!(marker_text.as_str(), "●" | "○");
             let mcolor = if ordered || t.bullet_accent { t.accent } else { t.muted };
             let mstyle = Style { color: mcolor, ..self.style(if ordered { FontId::SansBold } else { FontId::Sans }, if ordered || !dot { size } else { size * 0.5 }) };
             let mut marker = Node::new(Role::Marker, Kind::Text(para(vec![Run::new(marker_text, mstyle)], TextAlign::Right, if dot { t.line_height * 2.0 } else { t.line_height })));

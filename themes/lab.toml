@@ -1,0 +1,31 @@
+# 白地にグレー。先頭の見出しはスライド上端の帯になる。
+
+[colors]
+fg = "#333333"
+muted = "#6e6e6e"
+accent = "#4b4b4b"
+code-bg = "#f7f7f7"
+rule = "#c7c7c7"
+callout = ["#2f6fde", "#1a7f37", "#946300"]
+
+[text]
+body = 28
+h1 = 44
+h2 = 38
+h3 = 32
+code = 20
+small = 17
+code-palette = "github"
+
+[layout]
+padding = [64, 40, 56, 40]
+gap = 24
+
+[style]
+title-bar = false
+section-fill = false
+sub-bullet = "○"
+code-radius = 0
+header-band = true
+title-align = "right"
+page-number = "bold"

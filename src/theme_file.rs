@@ -1,0 +1,286 @@
+//! Themes as TOML files.
+//!
+//! The built-in themes are files like any other, embedded in the binary; a deck
+//! may instead name a file of its own (`theme: ./styles/talk.toml`). A theme may
+//! start from another with `base`; without one it starts from koma's defaults.
+
+use crate::base::Color;
+use crate::highlight::Palette;
+use crate::text::FontId;
+use crate::theme::Tokens;
+use serde::{Deserialize, Deserializer};
+use std::path::{Path, PathBuf};
+
+/// The built-in themes, in the order they are listed.
+pub const BUILTIN: &[(&str, &str)] = &[
+    ("default", include_str!("../themes/default.toml")),
+    ("plain", include_str!("../themes/plain.toml")),
+    ("paper", include_str!("../themes/paper.toml")),
+    ("dark", include_str!("../themes/dark.toml")),
+    ("github", include_str!("../themes/github.toml")),
+    ("lab", include_str!("../themes/lab.toml")),
+];
+
+/// `theme:` names a file rather than a built-in theme.
+pub fn is_path(name: &str) -> bool {
+    name.contains('/') || name.contains('\\') || name.ends_with(".toml")
+}
+
+#[derive(Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+struct ThemeFile {
+    base: Option<String>,
+    #[serde(default)]
+    colors: Colors,
+    #[serde(default)]
+    text: Text,
+    #[serde(default)]
+    layout: Layout,
+    #[serde(default)]
+    style: Look,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+struct Colors {
+    bg: Option<Hex>,
+    fg: Option<Hex>,
+    muted: Option<Hex>,
+    accent: Option<Hex>,
+    code_bg: Option<Hex>,
+    rule: Option<Hex>,
+    mark: Option<Hex>,
+    callout: Option<[Hex; 3]>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+struct Text {
+    body: Option<f32>,
+    h1: Option<f32>,
+    h2: Option<f32>,
+    h3: Option<f32>,
+    code: Option<f32>,
+    small: Option<f32>,
+    line_height: Option<f32>,
+    heading_font: Option<HeadingFont>,
+    code_palette: Option<Palette>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+struct Layout {
+    /// Top, right, bottom, left, as in CSS.
+    padding: Option<[f32; 4]>,
+    gap: Option<f32>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+struct Look {
+    title_bar: Option<bool>,
+    section_fill: Option<bool>,
+    bullet: Option<String>,
+    sub_bullet: Option<String>,
+    bullet_accent: Option<bool>,
+    heading_rule: Option<bool>,
+    callout_fill: Option<bool>,
+    code_radius: Option<f32>,
+    header_band: Option<bool>,
+    title_align: Option<TitleAlign>,
+    page_number: Option<Weight>,
+}
+
+#[derive(Deserialize, Clone, Copy)]
+#[serde(rename_all = "lowercase")]
+enum HeadingFont {
+    Sans,
+    Serif,
+}
+
+#[derive(Deserialize, Clone, Copy)]
+#[serde(rename_all = "lowercase")]
+enum TitleAlign {
+    Left,
+    Right,
+}
+
+#[derive(Deserialize, Clone, Copy)]
+#[serde(rename_all = "lowercase")]
+enum Weight {
+    Normal,
+    Bold,
+}
+
+/// A colour written as `#rrggbb`.
+struct Hex(Color);
+
+impl<'de> Deserialize<'de> for Hex {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Hex, D::Error> {
+        let s = String::deserialize(d)?;
+        Color::hex(&s).map(Hex).ok_or_else(|| serde::de::Error::custom(format!("expected a colour like \"#c8102e\", got \"{s}\"")))
+    }
+}
+
+impl ThemeFile {
+    fn apply(&self, t: &mut Tokens) {
+        fn set<T: Clone>(dst: &mut T, v: &Option<T>) {
+            if let Some(v) = v {
+                *dst = v.clone();
+            }
+        }
+        let c = &self.colors;
+        for (dst, v) in [(&mut t.bg, &c.bg), (&mut t.fg, &c.fg), (&mut t.muted, &c.muted), (&mut t.accent, &c.accent), (&mut t.code_bg, &c.code_bg), (&mut t.rule, &c.rule), (&mut t.mark, &c.mark)] {
+            if let Some(h) = v {
+                *dst = h.0;
+            }
+        }
+        if let Some([a, b, d]) = &c.callout {
+            t.callout = [a.0, b.0, d.0];
+        }
+        let x = &self.text;
+        set(&mut t.body, &x.body);
+        set(&mut t.h1, &x.h1);
+        set(&mut t.h2, &x.h2);
+        set(&mut t.h3, &x.h3);
+        set(&mut t.code, &x.code);
+        set(&mut t.small, &x.small);
+        set(&mut t.line_height, &x.line_height);
+        if let Some(f) = x.heading_font {
+            t.heading_font = match f {
+                HeadingFont::Sans => FontId::SansBold,
+                HeadingFont::Serif => FontId::Serif,
+            };
+        }
+        set(&mut t.code_palette, &x.code_palette);
+        if let Some([top, right, bottom, left]) = self.layout.padding {
+            t.pad = crate::base::Edges { top, right, bottom, left };
+        }
+        set(&mut t.gap, &self.layout.gap);
+        let s = &self.style;
+        set(&mut t.title_bar, &s.title_bar);
+        set(&mut t.section_fill, &s.section_fill);
+        set(&mut t.bullet, &s.bullet);
+        set(&mut t.sub_bullet, &s.sub_bullet);
+        set(&mut t.bullet_accent, &s.bullet_accent);
+        set(&mut t.heading_rule, &s.heading_rule);
+        set(&mut t.callout_fill, &s.callout_fill);
+        set(&mut t.code_radius, &s.code_radius);
+        set(&mut t.header_band, &s.header_band);
+        if let Some(a) = s.title_align {
+            t.title_right = matches!(a, TitleAlign::Right);
+        }
+        if let Some(w) = s.page_number {
+            t.num_bold = matches!(w, Weight::Bold);
+        }
+    }
+}
+
+/// Why a theme could not be loaded. `hint` suggests a fix.
+pub struct ThemeError {
+    pub message: String,
+    pub hint: Option<String>,
+}
+
+impl ThemeError {
+    fn new(message: String) -> ThemeError {
+        ThemeError { message, hint: None }
+    }
+}
+
+/// Applies the theme `name` to `t`, its `base` first. Relative paths are taken
+/// from `dir`. Every file read is added to `files`.
+pub fn load(name: &str, dir: &Path, t: &mut Tokens, files: &mut Vec<PathBuf>) -> Result<(), ThemeError> {
+    let mut chain = Vec::new();
+    load_into(name, dir, t, files, &mut chain)?;
+    // Code colours and callouts follow the background.
+    t.dark = t.bg.contrast(Color::WHITE) > t.bg.contrast(Color { r: 0, g: 0, b: 0 });
+    Ok(())
+}
+
+fn load_into(name: &str, dir: &Path, t: &mut Tokens, files: &mut Vec<PathBuf>, chain: &mut Vec<String>) -> Result<(), ThemeError> {
+    let (label, text, here) = if is_path(name) {
+        // `a/./b.toml` reads badly in messages; drop the `.` parts.
+        let path: PathBuf = dir.join(name).components().filter(|c| !matches!(c, std::path::Component::CurDir)).collect();
+        let text = std::fs::read_to_string(&path).map_err(|e| ThemeError::new(format!("cannot read theme {}: {e}", path.display())))?;
+        files.push(path.clone());
+        let here = path.parent().map(Path::to_path_buf).unwrap_or_default();
+        (path.display().to_string(), text, here)
+    } else {
+        match BUILTIN.iter().find(|(n, _)| *n == name) {
+            Some((_, text)) => (format!("themes/{name}.toml"), text.to_string(), dir.to_path_buf()),
+            None => {
+                let names: Vec<&str> = BUILTIN.iter().map(|(n, _)| *n).collect();
+                return Err(ThemeError {
+                    message: format!("there is no theme `{name}`"),
+                    hint: Some(format!("{}; a theme file is named by its path, like `./styles/talk.toml`", crate::source::hint_for(name, &names))),
+                });
+            }
+        }
+    };
+    if chain.contains(&label) {
+        chain.push(label);
+        return Err(ThemeError::new(format!("themes name each other as `base` in a loop: {}", chain.join(" → "))));
+    }
+    chain.push(label.clone());
+    let file: ThemeFile = toml::from_str(&text).map_err(|e| ThemeError::new(describe(&label, &text, &e)))?;
+    if let Some(base) = &file.base {
+        load_into(base, &here, t, files, chain)?;
+    }
+    file.apply(t);
+    Ok(())
+}
+
+/// `path:line:column: message`, from a TOML error.
+fn describe(label: &str, text: &str, e: &toml::de::Error) -> String {
+    let msg = e.message().trim_end();
+    match e.span() {
+        Some(r) => {
+            let before = &text[..r.start.min(text.len())];
+            let line = before.matches('\n').count() + 1;
+            let col = before.rsplit('\n').next().map_or(0, |l| l.chars().count()) + 1;
+            format!("{label}:{line}:{col}: {msg}")
+        }
+        None => format!("{label}: {msg}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn builtin_themes_parse() {
+        for (name, _) in BUILTIN {
+            let mut t = Tokens::default();
+            assert!(load(name, Path::new("."), &mut t, &mut Vec::new()).is_ok(), "{name}");
+        }
+        assert_eq!(BUILTIN.iter().map(|(n, _)| *n).collect::<Vec<_>>(), crate::theme::THEMES);
+    }
+
+    #[test]
+    fn errors_name_the_place() {
+        let dir = std::env::temp_dir().join(format!("koma-theme-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let write = |n: &str, s: &str| std::fs::write(dir.join(n), s).unwrap();
+        let err = |n: &str| match load(n, &dir, &mut Tokens::default(), &mut Vec::new()) {
+            Err(e) => e.message,
+            Ok(()) => panic!("{n} should fail"),
+        };
+        write("typo.toml", "[colors]\naccnet = \"#000000\"\n");
+        let m = err("typo.toml");
+        assert!(m.contains("typo.toml:2:1") && m.contains("accnet"), "{m}");
+        write("colour.toml", "[colors]\nbg = \"red\"\n");
+        assert!(err("colour.toml").contains("expected a colour"));
+        write("a.toml", "base = \"./b.toml\"\n");
+        write("b.toml", "base = \"./a.toml\"\n");
+        assert!(err("a.toml").contains("loop"));
+        assert!(err("./missing.toml").contains("cannot read"));
+        assert!(err("nosuch").contains("there is no theme"));
+        write("child.toml", "base = \"lab\"\n[colors]\naccent = \"#123456\"\n");
+        let mut t = Tokens::default();
+        load("child.toml", &dir, &mut t, &mut Vec::new()).ok().unwrap();
+        assert!(t.header_band && t.accent == Color::hex("#123456").unwrap());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
