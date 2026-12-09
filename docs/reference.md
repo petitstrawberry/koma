@@ -45,7 +45,7 @@ koma complete <deck.md> --at LINE:COLUMN
 
 | オプション | 内容 |
 |:--|:--|
-| `-o DIR` | 出力先。既定は `out` |
+| `-o DIR` | 出力先。既定は Deck と同じフォルダ |
 | `--pdf` `--html` `--svg` `--png` `--json` | 出力形式。複数指定できる |
 | `--handout` | PDF・SVG・PNG を 1 スライド 1 ページ（最後のステップの状態）にする |
 | `--force` | エラーがあっても書き出す |

@@ -38,7 +38,7 @@ struct Status {
 }
 
 pub fn run(args: &Args) -> ExitCode {
-    let out_dir = args.out.clone().unwrap_or_else(|| PathBuf::from("out"));
+    let out_dir = args.out_dir();
     let stem = args.input.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
     let status = Arc::new(Mutex::new(Status { version: 0, ok: false, log: String::new() }));
 

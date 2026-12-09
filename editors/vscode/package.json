@@ -2,7 +2,7 @@
   "name": "koma",
   "displayName": "koma",
   "description": "Highlighting, snippets, completion, hints and diagnostics for koma slide decks, from koma's own language server",
-  "version": "0.3.6",
+  "version": "0.4.0",
   "publisher": "petitstrawberry",
   "license": "MIT OR Apache-2.0",
   "repository": {
@@ -52,7 +52,112 @@
         "command": "koma.restart",
         "title": "koma: Restart Language Server"
       }
-    ]
+    ],
+    "semanticTokenTypes": [
+      {
+        "id": "komaLayout",
+        "description": "The layout named on a slide break"
+      },
+      {
+        "id": "komaFence",
+        "description": "The ::: of a block and the :: of a canvas item"
+      },
+      {
+        "id": "komaComponent",
+        "description": "A built-in component"
+      },
+      {
+        "id": "komaPlugin",
+        "description": "A plugin's component"
+      },
+      {
+        "id": "komaBrace",
+        "description": "The braces of attributes"
+      },
+      {
+        "id": "komaId",
+        "description": "#id in attributes"
+      },
+      {
+        "id": "komaFlag",
+        "description": ".flag in attributes"
+      },
+      {
+        "id": "komaKey",
+        "description": "The key of key=value"
+      },
+      {
+        "id": "komaEquals",
+        "description": "The = of key=value"
+      },
+      {
+        "id": "komaValue",
+        "description": "A value"
+      },
+      {
+        "id": "komaNumber",
+        "description": "A number"
+      },
+      {
+        "id": "komaColor",
+        "description": "A colour"
+      },
+      {
+        "id": "komaReference",
+        "description": "A reference, [^label]"
+      }
+    ],
+    "semanticTokenScopes": [
+      {
+        "language": "markdown",
+        "scopes": {
+          "komaLayout": [
+            "keyword.control.layout.koma"
+          ],
+          "komaFence": [
+            "keyword.control.container.koma"
+          ],
+          "komaComponent": [
+            "support.class.component.koma"
+          ],
+          "komaPlugin": [
+            "entity.name.type.component.koma"
+          ],
+          "komaBrace": [
+            "punctuation.section.embedded.koma"
+          ],
+          "komaId": [
+            "entity.name.tag.id.koma"
+          ],
+          "komaFlag": [
+            "entity.other.attribute-name.class.koma"
+          ],
+          "komaKey": [
+            "entity.other.attribute-name.koma"
+          ],
+          "komaEquals": [
+            "keyword.operator.assignment.koma"
+          ],
+          "komaValue": [
+            "string.other.value.koma"
+          ],
+          "komaNumber": [
+            "constant.numeric.koma"
+          ],
+          "komaColor": [
+            "constant.other.color.koma"
+          ],
+          "komaReference": [
+            "constant.other.reference.koma"
+          ]
+        }
+      }
+    ],
+    "configurationDefaults": {
+      "[markdown]": {
+        "editor.semanticHighlighting.enabled": true
+      }
+    }
   },
   "scripts": {
     "build": "esbuild src/extension.js --bundle --platform=node --format=cjs --external:vscode --minify --outfile=dist/extension.js",

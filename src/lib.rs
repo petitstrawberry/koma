@@ -21,6 +21,7 @@ pub mod complete;
 pub mod embedded;
 pub mod highlight;
 pub mod layout;
+pub mod lex;
 pub mod lint;
 pub mod lir;
 pub mod math;

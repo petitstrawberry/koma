@@ -8,6 +8,7 @@
 //! other Markdown files an editor opens get nothing, and no diagnostics.
 
 use koma::complete::Kind;
+use koma::lex;
 use koma::{Options, Search, Session, Severity};
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -84,6 +85,53 @@ fn position(text: &str, offset: usize) -> Value {
 
 fn range(text: &str, start: usize, end: usize) -> Value {
     json!({ "start": position(text, start), "end": position(text, end) })
+}
+
+/// The token types `koma lsp` answers with, by their number. An editor maps
+/// each to a colour of its theme.
+const TOKEN_TYPES: [&str; 13] = ["komaLayout", "komaFence", "komaComponent", "komaPlugin", "komaBrace", "komaId", "komaFlag", "komaKey", "komaEquals", "komaValue", "komaNumber", "komaColor", "komaReference"];
+
+fn token_type(kind: lex::Kind) -> Option<u32> {
+    let name = match kind {
+        lex::Kind::Layout => "komaLayout",
+        lex::Kind::Fence => "komaFence",
+        lex::Kind::Component => "komaComponent",
+        lex::Kind::Plugin => "komaPlugin",
+        lex::Kind::Brace => "komaBrace",
+        lex::Kind::AttrId => "komaId",
+        lex::Kind::AttrFlag => "komaFlag",
+        lex::Kind::AttrKey => "komaKey",
+        lex::Kind::AttrEquals => "komaEquals",
+        lex::Kind::AttrValue => "komaValue",
+        lex::Kind::AttrNumber => "komaNumber",
+        lex::Kind::AttrColor => "komaColor",
+        lex::Kind::Reference => "komaReference",
+        _ => return None,
+    };
+    TOKEN_TYPES.iter().position(|t| *t == name).map(|i| i as u32)
+}
+
+/// A deck's koma notation as LSP semantic tokens: five numbers a token, each
+/// placed relative to the one before, lengths in UTF-16 units.
+pub fn semantic_tokens(text: &str) -> Vec<u32> {
+    let mut data = Vec::new();
+    if !is_deck(text) {
+        return data;
+    }
+    let (mut line, mut line_start, mut last_line, mut last_col, mut last_end) = (0u32, 0usize, 0u32, 0u32, 0usize);
+    for t in lex::tokens(text) {
+        // In order and never one inside another, as the protocol asks.
+        let Some(kind) = token_type(t.kind).filter(|_| t.start >= last_end) else { continue };
+        while let Some(n) = text[line_start..t.start].find('\n') {
+            line_start += n + 1;
+            line += 1;
+        }
+        let units = |s: &str| s.encode_utf16().count() as u32;
+        let col = units(&text[line_start..t.start]);
+        data.extend([line - last_line, if line == last_line { col - last_col } else { col }, units(&text[t.start..t.end]), kind, 0]);
+        (last_line, last_col, last_end) = (line, col, t.end);
+    }
+    data
 }
 
 fn send(out: &mut impl Write, message: &Value) {
@@ -286,6 +334,8 @@ impl Server {
                     "textDocumentSync": { "openClose": true, "change": 1 },
                     "completionProvider": { "triggerCharacters": [" ", ":", "{", ".", "=", "(", "/"] },
                     "hoverProvider": true,
+                    // koma's own notation only: the editor's Markdown colours the rest.
+                    "semanticTokensProvider": { "legend": { "tokenTypes": TOKEN_TYPES, "tokenModifiers": [] }, "full": true },
                 },
                 "serverInfo": { "name": "koma", "version": env!("CARGO_PKG_VERSION") },
             })),
@@ -315,6 +365,7 @@ impl Server {
             }
             "textDocument/completion" => Some(self.guarded(|s| s.completion(params)).unwrap_or(Value::Null)),
             "textDocument/hover" => Some(self.guarded(|s| s.hover(params)).unwrap_or(Value::Null)),
+            "textDocument/semanticTokens/full" => Some(json!({ "data": self.docs.get(&uri).map(|d| semantic_tokens(&d.text)).unwrap_or_default() })),
             _ => {
                 // A request must be answered; a notification koma does not know is ignored.
                 if let Some(id) = id {
@@ -460,6 +511,48 @@ mod tests {
         assert_eq!(request(&mut s, 9, "shutdown", Value::Null), Value::Null);
         assert_eq!(s.handle(&json!({ "jsonrpc": "2.0", "method": "exit" }), &mut Vec::new()), Next::Exit(0));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn koma_notation_is_told_to_the_editor() {
+        let text = "---\nkoma: 1\n---\n\n--- title\n\n# 題\n\n::: callout {kind=warn}\n😀あ[印]{.mark}\n:::\n";
+        let mut s = Server::new(Search::default());
+        let init = request(&mut s, 1, "initialize", json!({}));
+        let types: Vec<String> = init["capabilities"]["semanticTokensProvider"]["legend"]["tokenTypes"].as_array().unwrap().iter().map(|t| t.as_str().unwrap().to_string()).collect();
+        notify(&mut s, "textDocument/didOpen", json!({ "textDocument": { "uri": "file:///d.md", "version": 1, "text": text } }));
+        let data = request(&mut s, 2, "textDocument/semanticTokens/full", json!({ "textDocument": { "uri": "file:///d.md" } }));
+        let data: Vec<u64> = data["data"].as_array().unwrap().iter().map(|n| n.as_u64().unwrap()).collect();
+        // Back to (line, character, length, type).
+        let (mut line, mut col) = (0, 0);
+        let seen: Vec<(u64, u64, u64, &str)> = data
+            .chunks(5)
+            .map(|t| {
+                col = if t[0] == 0 { col + t[1] } else { t[1] };
+                line += t[0];
+                (line, col, t[2], types[t[3] as usize].as_str())
+            })
+            .collect();
+        assert_eq!(
+            seen,
+            [
+                (4, 4, 5, "komaLayout"),
+                (8, 0, 3, "komaFence"),
+                (8, 4, 7, "komaComponent"),
+                (8, 12, 1, "komaBrace"),
+                (8, 13, 4, "komaKey"),
+                (8, 17, 1, "komaEquals"),
+                (8, 18, 4, "komaValue"),
+                (8, 22, 1, "komaBrace"),
+                // After an emoji (two units) and a kana (one).
+                (9, 6, 1, "komaBrace"),
+                (9, 7, 5, "komaFlag"),
+                (9, 12, 1, "komaBrace"),
+                (10, 0, 3, "komaFence"),
+            ]
+        );
+        // Markdown that is not a deck is left alone.
+        notify(&mut s, "textDocument/didOpen", json!({ "textDocument": { "uri": "file:///n.md", "version": 1, "text": "# 題\n\n::: callout\n:::\n" } }));
+        assert_eq!(request(&mut s, 3, "textDocument/semanticTokens/full", json!({ "textDocument": { "uri": "file:///n.md" } }))["data"], json!([]));
     }
 
     #[test]

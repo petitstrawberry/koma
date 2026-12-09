@@ -21,6 +21,16 @@ struct Args {
     theme: Option<String>,
 }
 
+impl Args {
+    /// Where the outputs go: `-o`, or else beside the deck.
+    fn out_dir(&self) -> PathBuf {
+        self.out.clone().unwrap_or_else(|| match self.input.parent() {
+            Some(p) if !p.as_os_str().is_empty() => p.to_path_buf(),
+            _ => PathBuf::from("."),
+        })
+    }
+}
+
 const FORMATS: &[&str] = &["pdf", "html", "svg", "png", "json"];
 
 fn usage() -> ExitCode {
@@ -287,7 +297,7 @@ fn compile_in(session: &mut Session, args: &Args, live: bool) -> Outcome {
     let mut failed = Vec::new();
     let has_outputs = out.pdf.is_some() || out.html.is_some() || out.json.is_some() || !out.svg.is_empty();
     if build && has_outputs {
-        let out_dir = args.out.clone().unwrap_or_else(|| PathBuf::from("out"));
+        let out_dir = args.out_dir();
         let stem = args.input.file_stem().unwrap_or_default().to_string_lossy().to_string();
         if let Err(e) = std::fs::create_dir_all(&out_dir) {
             failed.push(format!("error: cannot create {}: {e}", out_dir.display()));

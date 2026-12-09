@@ -339,6 +339,9 @@ pub(crate) fn layouts() -> impl Iterator<Item = (&'static str, &'static str)> {
     LAYOUTS.iter().map(|l| (l.name, l.accepts))
 }
 
+/// The blocks that are part of something else: a column, a side of `two-col`, the notes.
+pub(crate) const PARTS: &[&str] = &["col", "left", "right", "notes"];
+
 /// The built-in components by name, with the flags and keys each takes.
 pub(crate) fn components() -> impl Iterator<Item = (&'static str, Accepts)> {
     COMPONENTS.iter().map(|c| (c.name, (c.flags, c.keys)))

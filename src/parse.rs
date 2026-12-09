@@ -214,7 +214,7 @@ struct RefDef {
 }
 
 /// `[^label]: text` → (label, offset of text, text)
-fn ref_def_line(t: &str) -> Option<(&str, usize, &str)> {
+pub(crate) fn ref_def_line(t: &str) -> Option<(&str, usize, &str)> {
     let rest = t.strip_prefix("[^")?;
     let close = rest.find("]:")?;
     let label = &rest[..close];
@@ -365,7 +365,7 @@ fn slide_break(l: Line, diags: &mut Diags) -> Option<(Option<(String, Span)>, At
     Some((layout, attrs.unwrap_or_default(), l.span()))
 }
 
-fn fence_open(t: &str) -> Option<(char, usize)> {
+pub(crate) fn fence_open(t: &str) -> Option<(char, usize)> {
     let c = t.chars().next()?;
     if c != '`' && c != '~' {
         return None;
@@ -855,13 +855,13 @@ fn first_char(inl: &Inlines) -> Option<char> {
     }
 }
 
-fn heading_level(t: &str) -> Option<u8> {
+pub(crate) fn heading_level(t: &str) -> Option<u8> {
     let n = t.chars().take_while(|&c| c == '#').count();
     ((1..=6).contains(&n) && (t.len() == n || t[n..].starts_with(' '))).then_some(n as u8)
 }
 
 /// Returns (ordered, marker width including the following space).
-fn list_marker(t: &str) -> Option<(bool, usize)> {
+pub(crate) fn list_marker(t: &str) -> Option<(bool, usize)> {
     if t.starts_with("- ") || t.starts_with("* ") || t.starts_with("+ ") || t == "-" {
         if t.starts_with("* ") && t.chars().all(|c| c == '*' || c == ' ') {
             return None; // `* * *` is a rule
@@ -975,21 +975,25 @@ fn image_syntax(t: &str) -> Option<(&str, &str, usize)> {
     Some((alt, rest[..end].trim(), close + 2 + end + 1))
 }
 
+/// Where the `{` of ` {attrs}` ending a line is, if it ends with one.
+pub(crate) fn trailing_attrs_open(s: &str) -> Option<usize> {
+    let t = s.trim_end();
+    if !t.ends_with('}') {
+        return None;
+    }
+    let open = find_attr_open(t)?;
+    if open > 0 && !t[..open].ends_with(char::is_whitespace) {
+        return None;
+    }
+    looks_like_attrs(&t[open + 1..t.len() - 1]).then_some(open)
+}
+
 /// Split ` {attrs}` off the end of a line. The `{` must follow whitespace, so
 /// that `[span]{.x}` at the end of a line stays an inline span.
 fn split_trailing_attrs<'a>(s: &'a str, off: usize, diags: &mut Diags) -> (&'a str, Option<Attrs>) {
     let t = s.trim_end();
-    if !t.ends_with('}') {
-        return (s, None);
-    }
-    let Some(open) = find_attr_open(t) else { return (s, None) };
-    if open > 0 && !t[..open].ends_with(char::is_whitespace) {
-        return (s, None);
-    }
+    let Some(open) = trailing_attrs_open(s) else { return (s, None) };
     let inner = &t[open + 1..t.len() - 1];
-    if !looks_like_attrs(inner) {
-        return (s, None);
-    }
     let attrs = parse_attrs(inner, off + open + 1, diags);
     (&t[..open], Some(Attrs { span: Some(Span::new(off + open, off + t.len())), ..attrs }))
 }
@@ -1010,7 +1014,7 @@ fn leading_attrs<'a>(s: &'a str, off: usize, diags: &mut Diags) -> (Attrs, &'a s
     (Attrs::default(), s, off)
 }
 
-fn matching_brace(t: &str) -> Option<usize> {
+pub(crate) fn matching_brace(t: &str) -> Option<usize> {
     let mut q = false;
     for (i, c) in t.char_indices() {
         match c {
@@ -1039,7 +1043,7 @@ fn find_attr_open(t: &str) -> Option<usize> {
     None
 }
 
-fn looks_like_attrs(inner: &str) -> bool {
+pub(crate) fn looks_like_attrs(inner: &str) -> bool {
     let first = inner.trim_start();
     !first.is_empty()
         && (first.starts_with('#') || first.starts_with('.') || {

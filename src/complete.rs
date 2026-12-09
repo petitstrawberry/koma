@@ -222,12 +222,7 @@ enum Zone {
     Math,
 }
 
-/// The mark and length of a code fence a line opens or closes.
-fn fence(t: &str) -> Option<(char, usize)> {
-    let c = t.chars().next().filter(|c| matches!(c, '`' | '~'))?;
-    let n = t.chars().take_while(|&x| x == c).count();
-    (n >= 3).then_some((c, n))
-}
+use crate::parse::fence_open as fence;
 
 /// Where the line at `line_start` is: the lines before it decide.
 fn zone(text: &str, line_start: usize) -> Zone {
@@ -361,7 +356,7 @@ fn accepted((flags, keys): Accepts) -> String {
 
 fn component_names(plugins: &mut Plugins) -> Vec<Completion> {
     let mut out: Vec<Completion> = theme::components().map(|(n, a)| plain(n, format!("{} `{}`", about_component(n), accepted(a)).trim_end_matches(" ``"), Kind::Component)).collect();
-    for n in ["col", "left", "right", "notes"] {
+    for n in theme::PARTS.iter().copied() {
         out.push(plain(n, about_component(n), Kind::Component));
     }
     for (plugin, _) in plugins.available() {

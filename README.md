@@ -76,8 +76,8 @@ theme: default
 できあがったら書き出します。
 
 ```sh
-koma build talk.md          # out/talk.pdf, out/talk.html, out/talk.layout.json
-koma build talk.md --png    # out/png/talk-01-0.png, ...
+koma build talk.md          # talk.md と同じフォルダに talk.pdf, talk.html, talk.layout.json
+koma build talk.md --png    # png/talk-01-0.png, ...
 koma check talk.md          # 診断だけを表示
 ```
 
