@@ -292,6 +292,7 @@ fn compile(args: &Args, live: bool) -> Outcome {
     let title = if tokens.title.is_empty() { args.input.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default() } else { tokens.title.clone() };
     let mut builder = theme::Builder::new(tokens, &mut diags, base_dir, fonts.svg_fontdb());
     builder.plugins = plugin::Plugins::new(project.plugins.clone(), project.plugin_dirs.clone());
+    builder.fonts = Some(&fonts);
     let mut built = Vec::new();
     for (i, s) in deck.slides.iter().enumerate() {
         builder.plugin_widths = None;
@@ -493,6 +494,18 @@ mod tests {
         for s in ["Caption here", "Tokyo", "one", "\"code\"", "\"renamed\""] {
             assert!(j.contains(s), "{s} in the layout");
         }
+        // Told its column's width and measuring its text with koma, the chart
+        // ends exactly at the column's edge: (1120 - 40) / 2 from x = 80.
+        let v: serde_json::Value = serde_json::from_str(&j).unwrap();
+        fn find<'v>(n: &'v serde_json::Value, text: &str) -> Option<&'v serde_json::Value> {
+            if n.get("text").and_then(|t| t.as_str()) == Some(text) {
+                return Some(n);
+            }
+            n.get("children")?.as_array()?.iter().find_map(|c| find(c, text))
+        }
+        let r = &find(&v["slides"][2]["tree"], "47").expect("the value 47")["rect"];
+        let right = r[0].as_f64().unwrap() + r[2].as_f64().unwrap();
+        assert!((right - 620.0).abs() < 0.5, "the chart ends at {right}");
         std::fs::write(&input, "---\nkoma: 1\n---\n\n::: chrat.bar\n:::\n").unwrap();
         let o = compile(&a, false);
         assert!(o.log.contains("there is no component `chrat.bar`") && o.log.contains("did you mean `chart`"), "{}", o.log);

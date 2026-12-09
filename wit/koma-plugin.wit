@@ -2,9 +2,9 @@
 /// components to the deck language (`::: qr`, `::: chart.bar`).
 ///
 /// koma hands a plugin what the deck wrote (attributes, the blocks inside,
-/// data files it named), the theme and the width it is given; the plugin
-/// answers with a small tree of boxes, text and SVG, which koma lays out like
-/// any other component. It runs under WASI with only what koma.toml grants it:
+/// data files it named), the theme and the width it is given; the plugin can
+/// ask koma how large a text will be, and answers with a small tree of boxes,
+/// text and SVG, which koma lays out like any other component. It runs under WASI with only what koma.toml grants it:
 /// by default no files and no network, a clock standing at the Unix epoch and
 /// randomness that repeats, so the same deck always gives the same slides.
 package koma:plugin@0.1.0;
@@ -84,6 +84,9 @@ interface types {
         align: text-align,
     }
 
+    /// The size text takes, px.
+    record extent { width: f32, height: f32 }
+
     record stack {
         gap: f32,
         /// Where children sit across the stack.
@@ -144,7 +147,11 @@ interface types {
 }
 
 world plugin {
-    use types.{component, input, tree};
+    use types.{component, input, tree, text, extent};
+
+    /// The size `t` takes when koma sets it, wrapped to `width` if given:
+    /// the same fonts, shaping and line breaking as the slide itself.
+    import measure: func(t: text, width: option<f32>) -> result<extent, string>;
 
     /// The components this plugin provides.
     export components: func() -> list<component>;

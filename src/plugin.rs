@@ -174,10 +174,12 @@ impl Plugins {
         }
     }
 
+    /// Draws component `name`; `measure` answers the plugin's questions
+    /// about the size of text.
     #[cfg(feature = "plugins")]
-    pub fn render(&mut self, name: &str, input: &host::Input) -> host::Outcome<host::Tree> {
+    pub fn render(&mut self, name: &str, input: &host::Input, measure: &mut host::Measure) -> host::Outcome<host::Tree> {
         let (plugin, _) = Self::split(name);
-        self.host.render(plugin, input)
+        self.host.render(plugin, input, measure)
     }
 }
 
@@ -187,7 +189,8 @@ pub mod host {
     use std::collections::HashMap;
     use std::path::{Path, PathBuf};
     use std::sync::Arc;
-    use std::time::Duration;
+    use std::sync::mpsc::{Sender, channel};
+    use std::time::{Duration, Instant};
     use wasmtime::component::{Linker, ResourceTable};
     use wasmtime::{Config, Engine, Store, StoreLimits, StoreLimitsBuilder};
     use wasmtime_wasi::p2::pipe::MemoryOutputPipe;
@@ -204,8 +207,17 @@ pub mod host {
     const TIMEOUT: Duration = Duration::from_secs(10);
     /// What a plugin may print, per call.
     const OUTPUT: usize = 64 << 10;
-    /// The WASI interfaces koma links (wasmtime's WASI 0.2).
-    const LINKED: &[&str] = &["wasi:cli/", "wasi:clocks/", "wasi:filesystem/", "wasi:io/", "wasi:random/", "wasi:sockets/"];
+    /// What koma links: its own functions and wasmtime's WASI 0.2.
+    const LINKED: &[&str] = &["koma:plugin/types", "measure", "wasi:cli/", "wasi:clocks/", "wasi:filesystem/", "wasi:io/", "wasi:random/", "wasi:sockets/"];
+
+    /// Answers `measure` for a plugin: the size of a text as koma sets it.
+    pub type Measure<'m> = dyn FnMut(&Text, Option<f32>) -> Result<Extent, String> + 'm;
+
+    /// From the plugin's thread to the one waiting for it.
+    enum Msg {
+        Measure(Text, Option<f32>, Sender<Result<Extent, String>>),
+        Done(Box<dyn std::any::Any + Send>),
+    }
 
     struct Loaded {
         path: PathBuf,
@@ -223,6 +235,19 @@ pub mod host {
         limits: StoreLimits,
         wasi: WasiCtx,
         table: ResourceTable,
+        /// Where `measure` asks; the answer comes back on a channel of its own.
+        ask: Sender<Msg>,
+    }
+
+    /// The shared types interface has no functions of its own.
+    impl koma::plugin::types::Host for State {}
+
+    impl PluginImports for State {
+        fn measure(&mut self, t: Text, width: Option<f32>) -> Result<Extent, String> {
+            let (tx, rx) = channel();
+            self.ask.send(Msg::Measure(t, width, tx)).map_err(|_| "koma is no longer waiting".to_string())?;
+            rx.recv().map_err(|_| "koma is no longer waiting".to_string())?
+        }
     }
 
     impl WasiView for State {
@@ -284,6 +309,7 @@ pub mod host {
             let engine = Engine::new(&cfg).map_err(|e| format!("cannot start the plugin runtime: {e}"))?;
             let mut linker: Linker<State> = Linker::new(&engine);
             wasmtime_wasi::p2::add_to_linker_sync(&mut linker).map_err(|e| format!("cannot start the plugin runtime: {e}"))?;
+            Plugin::add_to_linker::<State, wasmtime::component::HasSelf<State>>(&mut linker, |s| s).map_err(|e| format!("cannot start the plugin runtime: {e}"))?;
             let linker = Arc::new(linker);
             self.rt = Some((engine.clone(), linker.clone()));
             Ok((engine, linker))
@@ -296,7 +322,7 @@ pub mod host {
         }
 
         /// A fresh store whose WASI gives exactly what `grants` allows.
-        fn store(engine: &Engine, grants: &Grants, out: &MemoryOutputPipe) -> Result<Store<State>, String> {
+        fn store(engine: &Engine, grants: &Grants, out: &MemoryOutputPipe, ask: Sender<Msg>) -> Result<Store<State>, String> {
             let mut b = WasiCtx::builder();
             b.stdout(out.clone()).stderr(out.clone());
             b.allow_tcp(false).allow_udp(false).allow_ip_name_lookup(false);
@@ -309,7 +335,7 @@ pub mod host {
             for (guest, host) in &grants.read {
                 b.preopened_dir(host, guest, FsPerms::ReadOnly).map_err(|e| format!("cannot open {} for the plugin: {e}", host.display()))?;
             }
-            let state = State { limits: StoreLimitsBuilder::new().memory_size(MEMORY).instances(16).build(), wasi: b.build(), table: ResourceTable::new() };
+            let state = State { limits: StoreLimitsBuilder::new().memory_size(MEMORY).instances(16).build(), wasi: b.build(), table: ResourceTable::new(), ask };
             let mut store = Store::new(engine, state);
             store.limiter(|s| &mut s.limits);
             let _ = store.set_fuel(FUEL);
@@ -318,29 +344,44 @@ pub mod host {
         }
 
         /// Runs `f` on a fresh instance, on a thread of its own so that a
-        /// plugin waiting in WASI cannot hold the build past `TIMEOUT`.
-        fn call<R: Send + 'static>(&mut self, component: &wasmtime::component::Component, path: &Path, grants: &Grants, f: impl FnOnce(&mut Store<State>, &Plugin) -> wasmtime::Result<R> + Send + 'static) -> Outcome<R> {
+        /// plugin waiting in WASI cannot hold the build past `TIMEOUT`. This
+        /// thread answers its `measure` calls meanwhile.
+        fn call<R: Send + 'static>(
+            &mut self,
+            component: &wasmtime::component::Component,
+            path: &Path,
+            grants: &Grants,
+            measure: &mut Measure,
+            f: impl FnOnce(&mut Store<State>, &Plugin) -> wasmtime::Result<R> + Send + 'static,
+        ) -> Outcome<R> {
             let (engine, linker) = match self.runtime() {
                 Ok(r) => r,
                 Err(e) => return Outcome { result: Err(e), output: String::new() },
             };
             let out = MemoryOutputPipe::new(OUTPUT);
-            let (tx, rx) = std::sync::mpsc::channel();
+            let (tx, rx) = channel::<Msg>();
             let (c, p, g, o, e) = (component.clone(), path.to_path_buf(), grants.clone(), out.clone(), engine.clone());
             std::thread::spawn(move || {
-                let r = (|| {
-                    let mut store = Self::store(&e, &g, &o)?;
+                let ask = tx.clone();
+                let r: Result<R, String> = (|| {
+                    let mut store = Self::store(&e, &g, &o, ask)?;
                     let plugin = Plugin::instantiate(&mut store, &c, &linker).map_err(|err| missing(&e, &c, &p, &err))?;
                     f(&mut store, &plugin).map_err(|err| trap(&p, &err))
                 })();
-                let _ = tx.send(r);
+                let _ = tx.send(Msg::Done(Box::new(r)));
             });
-            let result = match rx.recv_timeout(TIMEOUT) {
-                Ok(r) => r,
-                Err(_) => {
-                    // The instance traps as soon as it runs again; its thread is left behind.
-                    engine.increment_epoch();
-                    Err(format!("{} did not finish in {} s and was abandoned", file_name(path), TIMEOUT.as_secs()))
+            let deadline = Instant::now() + TIMEOUT;
+            let result = loop {
+                match rx.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+                    Ok(Msg::Measure(t, w, reply)) => {
+                        let _ = reply.send(measure(&t, w));
+                    }
+                    Ok(Msg::Done(r)) => break *r.downcast::<Result<R, String>>().expect("the thread sends its own result"),
+                    Err(_) => {
+                        // The instance traps as soon as it runs again; its thread is left behind.
+                        engine.increment_epoch();
+                        break Err(format!("{} did not finish in {} s and was abandoned", file_name(path), TIMEOUT.as_secs()));
+                    }
                 }
             };
             let output = String::from_utf8_lossy(&out.contents()).trim_end().to_string();
@@ -353,7 +394,8 @@ pub mod host {
                 let r = (|| {
                     let (engine, _) = self.runtime()?;
                     let component = wasmtime::component::Component::from_file(&engine, path).map_err(|e| format!("cannot load plugin {}: {}", path.display(), first_line(&e)))?;
-                    let o = self.call(&component, path, grants, |store, p| p.call_components(store));
+                    let mut none = |_: &Text, _: Option<f32>| Err("text cannot be measured while listing components".to_string());
+                    let o = self.call(&component, path, grants, &mut none, |store, p| p.call_components(store));
                     let infos = o.result?.into_iter().map(|c| Info { name: c.name, flags: c.flags, keys: c.keys, files: c.files }).collect();
                     Ok(Loaded { path: path.to_path_buf(), component, infos, grants: grants.clone() })
                 })();
@@ -365,13 +407,13 @@ pub mod host {
             }
         }
 
-        pub fn render(&mut self, name: &str, input: &Input) -> Outcome<Tree> {
+        pub fn render(&mut self, name: &str, input: &Input, measure: &mut Measure) -> Outcome<Tree> {
             let Some(Ok(l)) = self.loaded.get(name) else {
                 return Outcome { result: Err(format!("plugin `{name}` is not loaded")), output: String::new() };
             };
             let (component, path, grants) = (l.component.clone(), l.path.clone(), l.grants.clone());
             let input = input.clone();
-            let o = self.call(&component, &path, &grants, move |store, p| p.call_render(store, &input));
+            let o = self.call(&component, &path, &grants, measure, move |store, p| p.call_render(store, &input));
             Outcome { result: o.result.and_then(|r| r), output: o.output }
         }
     }
@@ -386,8 +428,7 @@ pub mod host {
         let unmet: Vec<String> = ty
             .imports(engine)
             .map(|(n, _)| n.to_string())
-            // koma's own shared types, and the WASI it links, are there.
-            .filter(|n| !n.starts_with("koma:plugin/types") && !LINKED.iter().any(|w| n.starts_with(w)))
+            .filter(|n| !LINKED.iter().any(|w| n.starts_with(w)))
             .map(|n| format!("`{n}`"))
             .collect();
         if unmet.is_empty() {

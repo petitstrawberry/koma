@@ -316,6 +316,8 @@ pub struct Builder<'a> {
     /// The width of the plugin whose blocks are being built (for a plugin
     /// inside it, which had no placeholder of its own).
     outer_width: Option<f32>,
+    /// To measure text for plugins that ask.
+    pub fonts: Option<&'a crate::text::Fonts>,
 }
 
 /// The key of the placeholder for the plugin component at `span`.
@@ -339,7 +341,7 @@ pub struct BuiltSlide {
 impl<'a> Builder<'a> {
     pub fn new(t: Tokens, diags: &'a mut Diags, base_dir: PathBuf, fontdb: Arc<usvg::fontdb::Database>) -> Builder<'a> {
         let fg = t.fg;
-        Builder { t, diags, base_dir, fontdb, images: Default::default(), fg, scale: 1.0, collect_ids: true, ids: HashSet::new(), slide_no: 0, on_accent: false, skip: 0, plugins: crate::plugin::Plugins::new(Vec::new(), Vec::new()), plugin_files: Vec::new(), plugin_widths: None, plugin_holes: 0, outer_width: None }
+        Builder { t, diags, base_dir, fontdb, images: Default::default(), fg, scale: 1.0, collect_ids: true, ids: HashSet::new(), slide_no: 0, on_accent: false, skip: 0, plugins: crate::plugin::Plugins::new(Vec::new(), Vec::new()), plugin_files: Vec::new(), plugin_widths: None, plugin_holes: 0, outer_width: None, fonts: None }
     }
 
     pub fn build_slide(&mut self, s: &Slide, number: usize) -> BuiltSlide {
@@ -1170,7 +1172,10 @@ impl<'a> Builder<'a> {
             blocks: children.iter().map(block_info).collect(),
             theme,
         };
-        let out = self.plugins.render(name, &input);
+        // The plugin may ask the builder to measure text while it runs.
+        let mut plugins = std::mem::replace(&mut self.plugins, crate::plugin::Plugins::new(Vec::new(), Vec::new()));
+        let out = plugins.render(name, &input, &mut |t, w| self.plugin_measure(t, w));
+        self.plugins = plugins;
         if !out.output.is_empty() {
             self.diags.note(span, format!("`{name}` printed:\n{}", out.output));
         }
@@ -1224,34 +1229,7 @@ impl<'a> Builder<'a> {
                 s.children = kids;
                 s
             }
-            h::Content::Text(x) => {
-                let base = match x.size {
-                    h::TextSize::Body => self.t.body,
-                    h::TextSize::Small => self.t.small,
-                    h::TextSize::Code => self.t.code,
-                    h::TextSize::H1 => self.t.h1,
-                    h::TextSize::H2 => self.t.h2,
-                    h::TextSize::H3 => self.t.h3,
-                };
-                let k = size(x.scale, "scale")?;
-                let mut style = self.style(if x.bold { FontId::SansBold } else { FontId::Sans }, base * k);
-                if let Some(col) = x.color {
-                    style.color = rgb(col);
-                }
-                // The text is not in the deck's source; its own errors have no place there.
-                let mut local = Diags::default();
-                let inl = crate::parse::parse_inlines(&x.markdown, 0, &mut local);
-                if let Some(d) = local.list.iter().find(|d| d.severity == crate::source::Severity::Error) {
-                    return Err(format!("node {i}: {}", d.message));
-                }
-                let al = match x.align {
-                    h::TextAlign::Left => TextAlign::Left,
-                    h::TextAlign::Center => TextAlign::Center,
-                    h::TextAlign::Right => TextAlign::Right,
-                };
-                let runs = self.runs(&inl, &style);
-                Node::new(Role::Paragraph, Kind::Text(para(runs, al, self.t.line_height)))
-            }
+            h::Content::Text(x) => Node::new(Role::Paragraph, Kind::Text(self.plugin_para(x).map_err(|e| format!("node {i}: {e}"))?)),
             h::Content::Rect => Node::new(Role::Decoration, Kind::Shape { ellipse: false }),
             h::Content::Ellipse => Node::new(Role::Decoration, Kind::Shape { ellipse: true }),
             h::Content::Svg(svg) => match self.plugin_svg(svg) {
@@ -1294,6 +1272,54 @@ impl<'a> Builder<'a> {
             return Ok(wrap);
         }
         Ok(node)
+    }
+
+    /// A plugin's text, set as koma sets it.
+    #[cfg(feature = "plugins")]
+    fn plugin_para(&mut self, x: &crate::plugin::host::Text) -> Result<crate::text::Para, String> {
+        use crate::plugin::host as h;
+        let base = match x.size {
+            h::TextSize::Body => self.t.body,
+            h::TextSize::Small => self.t.small,
+            h::TextSize::Code => self.t.code,
+            h::TextSize::H1 => self.t.h1,
+            h::TextSize::H2 => self.t.h2,
+            h::TextSize::H3 => self.t.h3,
+        };
+        if !(x.scale.is_finite() && x.scale >= 0.0) {
+            return Err(format!("`scale` is {}; it is a number from 0 up", x.scale));
+        }
+        let mut style = self.style(if x.bold { FontId::SansBold } else { FontId::Sans }, base * x.scale);
+        if let Some(c) = x.color {
+            style.color = Color { r: c.r, g: c.g, b: c.b };
+        }
+        // The text is not in the deck's source; its own errors have no place there.
+        let mut local = Diags::default();
+        let inl = crate::parse::parse_inlines(&x.markdown, 0, &mut local);
+        if let Some(d) = local.list.iter().find(|d| d.severity == crate::source::Severity::Error) {
+            return Err(d.message.clone());
+        }
+        let al = match x.align {
+            h::TextAlign::Left => TextAlign::Left,
+            h::TextAlign::Center => TextAlign::Center,
+            h::TextAlign::Right => TextAlign::Right,
+        };
+        let runs = self.runs(&inl, &style);
+        Ok(para(runs, al, self.t.line_height))
+    }
+
+    /// `measure` for plugins: the size of a text, wrapped to `width` if given.
+    #[cfg(feature = "plugins")]
+    fn plugin_measure(&mut self, x: &crate::plugin::host::Text, width: Option<f32>) -> Result<crate::plugin::host::Extent, String> {
+        let p = self.plugin_para(x)?;
+        let fonts = self.fonts.ok_or("text cannot be measured here")?;
+        let w = match width {
+            Some(w) if w.is_finite() && w >= 0.0 => w,
+            Some(w) => return Err(format!("`width` is {w}; it is a number from 0 up")),
+            None => 1e6,
+        };
+        let (width, height) = crate::text::measure(fonts, &p, w);
+        Ok(crate::plugin::host::Extent { width, height })
     }
 
     /// An SVG from a plugin. Unlike a deck's own pictures it may not name

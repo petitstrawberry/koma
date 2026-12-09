@@ -3,7 +3,8 @@
 //! blocks written inside go under the chart as its caption.
 //!
 //! The chart is a tree of koma's own boxes and text, so it takes the deck's
-//! fonts and colours and is laid out like the rest of the slide.
+//! fonts and colours and is laid out like the rest of the slide. It sizes
+//! itself to the width koma gives it, measuring its labels with koma.
 
 wit_bindgen::generate!({ path: "../../../wit/koma-plugin.wit", world: "plugin" });
 
@@ -48,6 +49,10 @@ fn rows(src: &str) -> Result<Vec<(String, f32)>, String> {
     Ok(out)
 }
 
+fn number(v: f32) -> String {
+    if v.fract() == 0.0 { format!("{v:.0}") } else { format!("{v}") }
+}
+
 impl Guest for Chart {
     fn components() -> Vec<Component> {
         vec![Component { name: "bar".into(), flags: vec![], keys: vec!["data".into()], files: vec!["data".into()] }]
@@ -63,13 +68,20 @@ impl Guest for Chart {
         };
         let rows = rows(&data)?;
         let max = rows.iter().map(|r| r.1).fold(0.0, f32::max).max(f32::MIN_POSITIVE);
-        // koma tells the width; text is not measured here, so its width is
-        // estimated: Latin letters a little over half an em, others a full one.
-        // Erring wide: a label a little wider than its text only moves the bars.
-        let em = |s: &str, size: f32| s.chars().map(|c| if c.is_ascii() { 0.62 } else { 1.0 }).sum::<f32>() * size + size * 0.3;
+        // koma gives the width and measures text, so the labels' column is
+        // exactly as wide as the widest label.
+        let width_of = |s: &str, size: TextSize| -> Result<f32, String> {
+            let t = Text { markdown: s.into(), size, scale: 1.0, color: None, bold: false, align: TextAlign::Left };
+            Ok(measure(&t, None)?.width)
+        };
         let gap = t.gap * 0.6;
-        let label_w = rows.iter().map(|r| em(&r.0, t.body)).fold(0.0, f32::max).min(input.width * 0.35);
-        let value_w = rows.iter().map(|r| em(&format!("{}", r.1), t.small)).fold(0.0, f32::max);
+        let mut label_w: f32 = 0.0;
+        let mut value_w: f32 = 0.0;
+        for (label, v) in &rows {
+            label_w = label_w.max(width_of(label, TextSize::Body)?);
+            value_w = value_w.max(width_of(&number(*v), TextSize::Small)?);
+        }
+        let label_w = label_w.min(input.width * 0.4);
         let bar_w = (input.width - label_w - value_w - 2.0 * gap).max(t.body);
         let bar_h = t.body * 0.9;
 
@@ -87,8 +99,7 @@ impl Guest for Chart {
             bar.height = Some(bar_h);
             bar.fill = Some(t.accent);
             bar.radius = 2.0;
-            let value = if v.fract() == 0.0 { format!("{v:.0}") } else { format!("{v}") };
-            let val = text(&value, TextSize::Small, TextAlign::Left, Some(t.muted));
+            let val = text(&number(*v), TextSize::Small, TextAlign::Left, Some(t.muted));
             let (a, b, c) = (add(l, &mut nodes), add(bar, &mut nodes), add(val, &mut nodes));
             let mut row = node(Content::Row(Stack { gap, align: Align::Center }));
             row.children = vec![a, b, c];
