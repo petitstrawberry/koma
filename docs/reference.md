@@ -28,6 +28,7 @@ koma check <deck.md>
 koma watch <deck.md> [-o DIR] [--pdf] [--html] [--port N]
 koma new <deck.md> [--theme NAME]
 koma theme [NAME]
+koma complete <deck.md> --at LINE:COLUMN
 ```
 
 | コマンド | 内容 |
@@ -37,6 +38,7 @@ koma theme [NAME]
 | `watch` | ファイルが変わるたびにビルドし直す。`--pdf`（既定）は PDF を OS の既定のビューワーで開き、`--html` は HTML を配信してブラウザで開く |
 | `new` | 新しいデッキのファイルを書き出す。`--theme` でテーマ名かテーマファイルのパスを指定できる。`--theme` を付けなければ前書きに `theme:` を書かない（[`koma.toml`](#komatoml) のテーマか `default` になる）。既存のファイルは上書きしない |
 | `theme` | 使えるテーマを一覧する。組み込みのテーマに加えて、名前で探せる場所（[テーマを名前で探す](#テーマを名前で探す)）にあるテーマも出す。`koma theme lab` のように名前を付けると、そのテーマを TOML で書き出す（[テーマファイル](#テーマファイル)） |
+| `complete` | エディタ向け。その位置に書ける候補を JSON で出す（[補完](#補完)） |
 
 | オプション | 内容 |
 |:--|:--|
@@ -60,6 +62,30 @@ PNG の出力には `rsvg-convert`（librsvg）が必要です。Nix でイン�
 | `KOMA_THEME_PATH` | 名前で指定したテーマ（`NAME.toml`）を探すディレクトリ。`:` 区切りで複数指定できる |
 | `KOMA_PLUGIN_PATH` | [プラグイン](#プラグイン)（`NAME.wasm`）を探すディレクトリ。`:` 区切りで複数指定できる |
 | `XDG_CONFIG_HOME` | ユーザーの設定ディレクトリ。koma は `$XDG_CONFIG_HOME/koma`（なければ `~/.config/koma`）を使う |
+
+### 補完
+
+`koma complete` は、デッキのある位置に書けるものを返します。エディタの拡張機能から呼ぶためのコマンドです（[VS Code 用の拡張機能](../editors/vscode/README.md)が使っています）。
+
+```sh
+koma complete talk.md --at 12:8 < talk.md
+```
+
+- デッキの本文は標準入力から読みます。保存していない書きかけの内容をそのまま渡せます。ファイルのパスは、`koma.toml`・プラグイン・画像を探す場所を決めるために使います
+- `--at` は行と桁です。どちらも 0 から数え、桁は UTF-16 の単位で数えます（エディタの数え方と同じ）
+- 出力は `{"replace": N, "items": [{"label", "insert", "detail", "kind"}]}` です。選んだ候補の `insert` で、位置の手前 N 単位（打ちかけの部分）を置き換えます。候補は絞り込まずにすべて返すので、絞り込みはエディタが行います
+
+候補が出る場所は次のとおりです。ビルドのときに検査するのと同じ表から作るので、候補に出るものはそのまま通ります。
+
+| 場所 | 候補 |
+|:--|:--|
+| 前書き | 設定のキー（まだ書いていないもの）、`theme`・`aspect`・`paginate`・`draft` の値 |
+| `--- ` の後ろ | レイアウト名 |
+| `::: ` の後ろ | コンポーネント名。組み込みのものと、`koma.toml` から見つかるプラグインのもの（`chart.bar` など） |
+| `{` の中 | その要素が受け取るフラグ（`.step`）と属性（`kind=`）。`kind=`・`align=` の後ろは値 |
+| `![…](` の後ろ | デッキのフォルダにある画像とフォルダ |
+
+コードブロック・インラインコード・数式の中では何も返しません。
 
 ## ファイルの構成
 
@@ -101,6 +127,7 @@ accent: #c8102e
 | `author` | 作者（PDF の作成者、HTML の `<meta name="author">`） | なし |
 | `description` | 説明（PDF の主題、HTML の `<meta name="description">`） | なし |
 | `event` | 発表した場（PDF のキーワード、HTML の `<meta name="koma:event">`） | なし |
+| `draft` | `true` なら下書き。見た目は変わらず、JSON の `draft` と HTML の `<meta name="koma:draft">` に出るので、デッキを公開する仕組みが下書きを外すのに使える | `false` |
 | `date` | 発表日 `YYYY-MM-DD`（PDF の作成日、HTML の `<meta name="koma:date">`） | なし |
 | `aspect` | `16:9`（1280×720）または `4:3`（960×720） | `16:9` |
 | `accent` | アクセント色 `#rrggbb` | テーマによる |
@@ -155,7 +182,7 @@ accent = "#1f5f8b"
 
 | 表 | キー |
 |:--|:--|
-| `[colors]` | `bg` `fg` `muted` `accent` `code-bg` `rule` `mark`（`#rrggbb`）、`callout`（note・tip・warn の 3 色の配列） |
+| `[colors]` | `bg` `fg` `muted` `accent` `code-bg` `rule` `mark`（`#rrggbb`）、`callout`（note・tip・warn・danger の 4 色の配列。3 色だけ書くと danger は元のテーマの色） |
 | `[text]` | `body` `h1` `h2` `h3` `code` `small`（px）、`line-height`、`heading-font`（`sans` / `serif`） |
 | `[layout]` | `padding`（上・右・下・左の配列）、`gap` |
 | `[style]` | `title-bar` `section-fill` `bullet-accent` `heading-rule` `callout-fill` `header-band`（`true` / `false`）、`bullet` `sub-bullet`（記号）、`code-radius`、`title-align`（`left` / `right`）、`page-number`（`normal` / `bold`） |
@@ -463,8 +490,8 @@ PDF・SVG・PNG ではステップごとに 1 ページ（1 ファイル）に�
 
 | 属性 | 内容 |
 |:--|:--|
-| `kind` | `note`（既定・青）・`tip`（緑）・`warn`（橙） |
-| `title` | 見出し。省略すると Note・Tip・Warning |
+| `kind` | `note`（既定・青）・`tip`（緑）・`warn`（橙）・`danger`（赤） |
+| `title` | 見出し。省略すると Note・Tip・Warning・Danger |
 
 ### stack
 

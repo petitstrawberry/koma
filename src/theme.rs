@@ -61,7 +61,8 @@ pub struct Tokens {
     /// Code colours.
     pub code_colors: crate::highlight::CodeColors,
     /// Callout colours: note, tip, warn.
-    pub callout: [Color; 3],
+    /// note, tip, warn, danger.
+    pub callout: [Color; 4],
     /// Marker of nested bullet items.
     pub sub_bullet: String,
     /// Corner radius of code blocks.
@@ -122,7 +123,7 @@ impl Default for Tokens {
             heading_rule: false,
             callout_fill: true,
             code_colors: crate::highlight::Palette::Light.colors(),
-            callout: [Color::hex("#2f6fde").unwrap(), Color::hex("#1f8a4c").unwrap(), Color::hex("#b86e00").unwrap()],
+            callout: [Color::hex("#2f6fde").unwrap(), Color::hex("#1f8a4c").unwrap(), Color::hex("#b86e00").unwrap(), Color::hex("#c8372d").unwrap()],
             sub_bullet: "–".into(),
             code_radius: 12.0,
             header_band: false,
@@ -132,7 +133,7 @@ impl Default for Tokens {
     }
 }
 
-const CONFIG_KEYS: &[&str] = &["koma", "theme", "title", "author", "date", "description", "event", "aspect", "accent", "bg", "fg", "font-size", "paginate", "font", "font-mono", "font-math", "font-serif", "font-regular", "font-bold"];
+pub(crate) const CONFIG_KEYS: &[&str] = &["koma", "theme", "title", "author", "date", "description", "event", "draft", "aspect", "accent", "bg", "fg", "font-size", "paginate", "font", "font-mono", "font-math", "font-serif", "font-regular", "font-bold"];
 
 /// One deck setting: from the deck's front matter (with its place in the
 /// source), or from the `koma.toml` it shares with other decks.
@@ -227,6 +228,11 @@ pub fn tokens_from_config(deck: &Deck, base_dir: &std::path::Path, project: &cra
                 }
                 _ => bad(diags, "a size in px"),
             },
+            "draft" => match e.value {
+                "true" => t.meta.draft = true,
+                "false" => t.meta.draft = false,
+                _ => bad(diags, "`true` or `false`"),
+            },
             "paginate" => match e.value {
                 "true" => t.paginate = true,
                 "false" => t.paginate = false,
@@ -295,8 +301,32 @@ const COMPONENTS: &[Component] = &[
     Component { name: "stack", flags: &["center"], keys: &["gap"], build: |b, x, c| b.c_stack(x, c) },
 ];
 
-const COMMON_FLAGS: &[&str] = &["step"];
-const COMMON_KEYS: &[&str] = &["step"];
+pub(crate) const COMMON_FLAGS: &[&str] = &["step"];
+pub(crate) const COMMON_KEYS: &[&str] = &["step"];
+
+/// The flags and keys an element takes besides the common ones: checked when
+/// a deck is built, and offered when one is typed.
+pub(crate) type Accepts = (&'static [&'static str], &'static [&'static str]);
+pub(crate) const SLIDE_ATTRS: Accepts = (&["nonum"], &["bg", "ratio"]);
+pub(crate) const HEADING_ATTRS: Accepts = (&[], &["align"]);
+pub(crate) const PARAGRAPH_ATTRS: Accepts = (&["muted", "small"], &["align", "size"]);
+pub(crate) const CODE_ATTRS: Accepts = (&[], &["hl", "size"]);
+pub(crate) const IMAGE_ATTRS: Accepts = (&["caption", "left", "right"], &["width", "height"]);
+pub(crate) const FORMULA_ATTRS: Accepts = (&[], &["align", "size"]);
+pub(crate) const TABLE_ATTRS: Accepts = (&["wide"], &["size"]);
+pub(crate) const SPAN_ATTRS: Accepts = (&["mark", "accent", "muted", "bold"], &["color"]);
+pub(crate) const COL_ATTRS: Accepts = (&[], &["w"]);
+pub(crate) const CALLOUT_KINDS: &[&str] = &["note", "tip", "warn", "danger"];
+
+/// The layouts by name, with what each accepts.
+pub(crate) fn layouts() -> impl Iterator<Item = (&'static str, &'static str)> {
+    LAYOUTS.iter().map(|l| (l.name, l.accepts))
+}
+
+/// The built-in components by name, with the flags and keys each takes.
+pub(crate) fn components() -> impl Iterator<Item = (&'static str, Accepts)> {
+    COMPONENTS.iter().map(|c| (c.name, (c.flags, c.keys)))
+}
 
 pub struct Builder<'a> {
     pub t: Tokens,
@@ -363,7 +393,7 @@ impl<'a> Builder<'a> {
         self.on_accent = false;
         self.skip = 0;
         let sp = s.attrs.span.unwrap_or(s.span);
-        check_attrs(self.diags, &s.attrs, sp, "a slide", &["nonum"], &["bg", "ratio"]);
+        check_attrs(self.diags, &s.attrs, sp, "a slide", SLIDE_ATTRS.0, SLIDE_ATTRS.1);
         let name = s.layout.as_ref().map_or("default", |(n, _)| n.as_str());
         let def = match LAYOUTS.iter().find(|l| l.name == name) {
             Some(d) => d,
@@ -630,7 +660,7 @@ impl<'a> Builder<'a> {
         let t = self.t.clone();
         let node = match &b.kind {
             BlockKind::Heading { level, text } => {
-                check_attrs(self.diags, &b.attrs, b.span, "a heading", &[], &["align"]);
+                check_attrs(self.diags, &b.attrs, b.span, "a heading", HEADING_ATTRS.0, HEADING_ATTRS.1);
                 let size = match level {
                     1 => t.h1,
                     2 => t.h2,
@@ -654,7 +684,7 @@ impl<'a> Builder<'a> {
                 n
             }
             BlockKind::Paragraph(text) => {
-                check_attrs(self.diags, &b.attrs, b.span, "a paragraph", &["muted", "small"], &["align", "size"]);
+                check_attrs(self.diags, &b.attrs, b.span, "a paragraph", PARAGRAPH_ATTRS.0, PARAGRAPH_ATTRS.1);
                 let mut size = if b.attrs.has("small") { t.body * 0.8 } else { t.body };
                 if let Some(k) = b.attrs.num("size", b.span, self.diags) {
                     size *= k;
@@ -668,7 +698,7 @@ impl<'a> Builder<'a> {
             }
             BlockKind::List { ordered, items } => self.list(*ordered, items, b, 0),
             BlockKind::Code { lang, lines, line_spans, highlights } => {
-                check_attrs(self.diags, &b.attrs, b.span, "a code block", &[], &["hl", "size"]);
+                check_attrs(self.diags, &b.attrs, b.span, "a code block", CODE_ATTRS.0, CODE_ATTRS.1);
                 let size = t.code * b.attrs.num("size", b.span, self.diags).unwrap_or(1.0) * self.scale;
                 let mut kids = Vec::new();
                 for (i, line) in lines.iter().enumerate() {
@@ -694,7 +724,7 @@ impl<'a> Builder<'a> {
                     .op(appear(b.step))
             }
             BlockKind::Figure { path, alt } => {
-                check_attrs(self.diags, &b.attrs, b.span, "an image", &["caption", "left", "right"], &["width", "height"]);
+                check_attrs(self.diags, &b.attrs, b.span, "an image", IMAGE_ATTRS.0, IMAGE_ATTRS.1);
                 let img = self.load_image(path, b.span)?;
                 let mut n = Node::new(Role::Figure, Kind::Image(img)).span(b.span);
                 let side = match (b.attrs.has("left"), b.attrs.has("right")) {
@@ -747,7 +777,7 @@ impl<'a> Builder<'a> {
                 Node::hstack(Role::Quote, 24.0, Align::Stretch, vec![bar, inner]).span(b.span).op(appear(b.step))
             }
             BlockKind::Math { tex } => {
-                check_attrs(self.diags, &b.attrs, b.span, "a formula", &[], &["align", "size"]);
+                check_attrs(self.diags, &b.attrs, b.span, "a formula", FORMULA_ATTRS.0, FORMULA_ATTRS.1);
                 let mut size = t.body;
                 if let Some(k) = b.attrs.num("size", b.span, self.diags) {
                     size *= k;
@@ -873,7 +903,7 @@ impl<'a> Builder<'a> {
 
     /// Each file is read once per deck, however often it is used.
     fn table(&mut self, aligns: &[ColAlign], rows: &[TableRow], b: &Block) -> Node {
-        check_attrs(self.diags, &b.attrs, b.span, "a table", &["wide"], &["size"]);
+        check_attrs(self.diags, &b.attrs, b.span, "a table", TABLE_ATTRS.0, TABLE_ATTRS.1);
         let t = self.t.clone();
         let size = t.body * 0.8 * b.attrs.num("size", b.span, self.diags).unwrap_or(1.0);
         let pad = Edges::xy(size * 0.6, size * 0.32);
@@ -1032,7 +1062,7 @@ impl<'a> Builder<'a> {
                     self.runs_into(c, &s, out);
                 }
                 Inline::Span(c, attrs) => {
-                    check_attrs(self.diags, attrs, attrs.span.unwrap_or_default(), "a text span", &["mark", "accent", "muted", "bold"], &["color"]);
+                    check_attrs(self.diags, attrs, attrs.span.unwrap_or_default(), "a text span", SPAN_ATTRS.0, SPAN_ATTRS.1);
                     let mut s = st.clone();
                     if attrs.has("mark") {
                         s.bg = Some(self.t.mark);
@@ -1068,7 +1098,7 @@ impl<'a> Builder<'a> {
         for c in children {
             match &c.kind {
                 BlockKind::Container { name, children: inner, .. } if name == "col" => {
-                    check_attrs(self.diags, &c.attrs, c.span, "`col`", &[], &["w"]);
+                    check_attrs(self.diags, &c.attrs, c.span, "`col`", COL_ATTRS.0, COL_ATTRS.1);
                     weights.push(c.attrs.num("w", c.span, self.diags).unwrap_or(1.0).max(0.01));
                     let kids = self.blocks(inner);
                     cols.push(Node::vstack(Role::Group, self.t.gap, kids).span(c.span).op(appear(c.step)));
@@ -1098,13 +1128,14 @@ impl<'a> Builder<'a> {
     }
 
     fn c_callout(&mut self, b: &Block, children: &[Block]) -> Node {
-        let [note, tip, warn] = self.t.callout;
+        let [note, tip, warn, danger] = self.t.callout;
         let (color, label) = match b.attrs.get("kind").unwrap_or("note") {
             "note" => (note, "Note"),
             "tip" => (tip, "Tip"),
             "warn" => (warn, "Warning"),
+            "danger" => (danger, "Danger"),
             k => {
-                self.diags.error(b.attrs.span, format!("`kind` expects note, tip or warn, got `{k}`"));
+                self.diags.error(b.attrs.span, format!("`kind` expects note, tip, warn or danger, got `{k}`"));
                 (self.t.accent, "Note")
             }
         };

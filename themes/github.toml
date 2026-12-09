@@ -7,7 +7,7 @@ accent = "#0969da"
 code-bg = "#f6f8fa"
 rule = "#d1d9e0"
 mark = "#fff8c5"
-callout = ["#0969da", "#1a7f37", "#9a6700"]
+callout = ["#0969da", "#1a7f37", "#9a6700", "#cf222e"]
 
 [style]
 title-bar = false

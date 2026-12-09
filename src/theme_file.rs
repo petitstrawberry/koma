@@ -56,7 +56,15 @@ struct Colors {
     code_bg: Option<Hex>,
     rule: Option<Hex>,
     mark: Option<Hex>,
-    callout: Option<[Hex; 3]>,
+    callout: Option<Callout>,
+}
+
+/// The callout colours: note, tip, warn and, since `danger`, a fourth.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Callout {
+    Three([Hex; 3]),
+    Four([Hex; 4]),
 }
 
 #[derive(Deserialize, Default)]
@@ -196,8 +204,11 @@ impl ThemeFile {
                 *dst = h.0;
             }
         }
-        if let Some([a, b, d]) = &c.callout {
-            t.callout = [a.0, b.0, d.0];
+        match &c.callout {
+            // Three colours, as themes had before `danger`: it keeps the base's.
+            Some(Callout::Three([a, b, d])) => t.callout = [a.0, b.0, d.0, t.callout[3]],
+            Some(Callout::Four([a, b, d, e])) => t.callout = [a.0, b.0, d.0, e.0],
+            None => {}
         }
         let x = &self.text;
         set(&mut t.body, &x.body);

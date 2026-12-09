@@ -200,7 +200,7 @@ pub fn place(&mut self, n: &Node, r: Rect) -> LNode {
 ::: columns
 ::: col
 ::: callout {kind=tip title="ヒント"}
-`kind` は note・tip・warn。
+`kind` は note・tip・warn・danger。
 :::
 
 ::: callout {kind=warn}

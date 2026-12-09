@@ -98,6 +98,8 @@ pub struct Meta {
     /// Where it was given.
     pub event: String,
     pub date: Option<Date>,
+    /// Not ready to be published: for whatever publishes decks to decide on.
+    pub draft: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

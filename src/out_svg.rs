@@ -205,7 +205,7 @@ pub fn html(deck: &LDeck, fonts: &Fonts) -> String {
     html = html.replace("{{TITLE}}", &esc(&deck.title));
     let m = &deck.meta;
     let mut meta = String::new();
-    for (name, v) in [("author", m.author.clone()), ("description", m.description.clone()), ("koma:event", m.event.clone()), ("koma:date", m.date.map(|d| d.iso()).unwrap_or_default())] {
+    for (name, v) in [("author", m.author.clone()), ("description", m.description.clone()), ("koma:event", m.event.clone()), ("koma:date", m.date.map(|d| d.iso()).unwrap_or_default()), ("koma:draft", if m.draft { "true".to_string() } else { String::new() })] {
         if !v.is_empty() {
             write!(meta, "\n<meta name=\"{name}\" content=\"{}\">", esc(&v)).unwrap();
         }

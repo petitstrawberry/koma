@@ -6,7 +6,7 @@ muted = "#6e6e6e"
 accent = "#4b4b4b"
 code-bg = "#f7f7f7"
 rule = "#c7c7c7"
-callout = ["#2f6fde", "#1a7f37", "#946300"]
+callout = ["#2f6fde", "#1a7f37", "#946300", "#cf222e"]
 
 [text]
 body = 28

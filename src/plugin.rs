@@ -157,6 +157,22 @@ impl Plugins {
         out
     }
 
+    /// What plugin `plugin` provides, as it declares it; nothing for one
+    /// that cannot be loaded. Not counted as used by a build.
+    pub fn provides(&mut self, plugin: &str) -> Vec<Info> {
+        #[cfg(feature = "plugins")]
+        {
+            let Some(path) = self.file(plugin) else { return Vec::new() };
+            let grants = self.settings.iter().find(|s| s.name == plugin).map(|s| s.grants.clone()).unwrap_or_default();
+            self.host.load(plugin, &path, &grants).unwrap_or_default()
+        }
+        #[cfg(not(feature = "plugins"))]
+        {
+            let _ = plugin;
+            Vec::new()
+        }
+    }
+
     /// The plugins used and what they were granted, for the build's report.
     pub fn used(&self) -> Vec<(String, PathBuf, Grants)> {
         #[cfg(feature = "plugins")]

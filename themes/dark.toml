@@ -8,7 +8,7 @@ accent = "#f0a24f"
 code-bg = "#212429"
 rule = "#33373e"
 mark = "#6a5410"
-callout = ["#79a8f0", "#62c28c", "#e5a54e"]
+callout = ["#79a8f0", "#62c28c", "#e5a54e", "#f0807a"]
 
 [style]
 section-fill = false

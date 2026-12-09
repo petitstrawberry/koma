@@ -50,7 +50,7 @@
   "callout": {
     "prefix": "callout",
     "body": [
-      "::: callout {kind=${1|note,tip,warn|}}",
+      "::: callout {kind=${1|note,tip,warn,danger|}}",
       "$2",
       ":::",
       "$0"

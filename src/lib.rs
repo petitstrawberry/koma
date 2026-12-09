@@ -17,6 +17,7 @@
 //! ```
 
 pub mod base;
+pub mod complete;
 pub mod embedded;
 pub mod highlight;
 pub mod layout;
@@ -213,6 +214,19 @@ impl Session {
     #[cfg(feature = "plugins")]
     pub fn set_plugin_time_limit(&mut self, limit: std::time::Duration) {
         self.plugins.get_or_insert_with(Default::default).time_limit = limit;
+    }
+
+    /// What can be typed at byte `offset` of `text`, the text of the deck at
+    /// `deck_path` as the editor has it (saved or not). Nothing is typeset;
+    /// plugins are only asked what they provide, and stay compiled for the
+    /// builds that follow.
+    pub fn complete(&mut self, text: &str, offset: usize, deck_path: &Path) -> complete::Completions {
+        let base_dir = deck_path.parent().map(Path::to_path_buf).unwrap_or_default();
+        let project = project::load(&base_dir, &self.search).unwrap_or_default();
+        let mut plugins = plugin::Plugins::with_cache(project.plugins.clone(), project.plugin_dirs.clone(), self.plugins.take().unwrap_or_default());
+        let out = complete::complete(text, offset, &base_dir, &project, &mut plugins);
+        self.plugins = Some(plugins.into_cache());
+        out
     }
 
     /// Compiles the deck at `deck`. Problems with the deck are reported in
@@ -479,5 +493,32 @@ mod tests {
         // chart.wasm's one component takes `data` for a file to read.
         assert!(swapped.report(false).contains("cannot read `x`"), "{}", swapped.report(false));
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// `draft` is carried to the outputs, and `danger` is a callout kind
+    /// with a colour in every theme, also one written before it existed.
+    #[test]
+    fn draft_and_danger() {
+        let root = std::env::temp_dir().join(format!("koma-draft-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("old.toml"), "base = \"default\"\n[colors]\ncallout = [\"#111111\", \"#222222\", \"#333333\"]\n").unwrap();
+        let mut s = Session::new(Search::default());
+        let opts = Options { formats: vec![Format::Json, Format::Html], handout: false, force: false };
+        for theme in theme::THEMES.iter().copied().chain(["old.toml"]) {
+            let deck = root.join("d.md");
+            std::fs::write(&deck, format!("---\nkoma: 1\ntheme: {theme}\ndraft: true\n---\n\n## a\n\n::: callout {{kind=danger}}\n危険\n:::\n")).unwrap();
+            let out = s.compile(&deck, &opts);
+            assert_eq!(out.errors, 0, "{theme}: {}", out.report(false));
+            assert!(out.json.as_deref().unwrap().contains("\"draft\":true") || out.json.as_deref().unwrap().contains("\"draft\": true"), "{theme}");
+            assert!(out.html.as_deref().unwrap().contains("<meta name=\"koma:draft\" content=\"true\">"), "{theme}");
+        }
+        let deck = root.join("e.md");
+        std::fs::write(&deck, "---\nkoma: 1\ndraft: maybe\n---\n\n## a\n").unwrap();
+        assert_eq!(s.compile(&deck, &opts).errors, 1);
+        std::fs::write(&deck, "---\nkoma: 1\n---\n\n## a\n").unwrap();
+        let out = s.compile(&deck, &opts);
+        assert!(!out.html.as_deref().unwrap().contains("koma:draft"), "not a draft unless it says so");
+        std::fs::remove_dir_all(&root).unwrap();
     }
 }

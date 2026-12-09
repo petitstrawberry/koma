@@ -11,7 +11,7 @@ accent = "#c8102e"
 code-bg = "#f5f4f0"
 rule = "#e3e1dc"
 mark = "#ffe58a"
-callout = ["#2f6fde", "#1f8a4c", "#b86e00"]   # note, tip, warn
+callout = ["#2f6fde", "#1f8a4c", "#b86e00", "#c8372d"]   # note, tip, warn, danger
 
 [text]
 body = 30
