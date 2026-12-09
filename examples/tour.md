@@ -27,7 +27,7 @@ title: koma ツアー
 
 - 実行ファイル 1 つで、Node.js も Chromium も使いません
 - HTML は外部ファイルを読まない 1 ファイル。サーバーなしでブラウザで開けば発表できます
-- 書いている間は `koma watch deck.md`。保存するたびにブラウザの表示が更新されます
+- `koma watch deck.md` は保存のたびにビルドし、PDF をビューアで開きます。`--html` ならブラウザで開いて自動で更新
 
 ---
 
@@ -179,7 +179,7 @@ pub fn place(&mut self, n: &Node, r: Rect) -> LNode {
 ## 画像
 
 ::: left
-![PNG・JPEG・SVG を置ける](bench.png){.caption}
+![PNG・JPEG・GIF・WebP・SVG を置ける](bench.png){.caption}
 :::
 
 ::: right
@@ -187,7 +187,7 @@ pub fn place(&mut self, n: &Node, r: Rect) -> LNode {
 ![説明](bench.png){.caption}
 ```
 
-- 形式は PNG・JPEG・SVG
+- 形式は PNG・JPEG・GIF・WebP・SVG
 - 残りの高さに合わせて縮小
 - SVG 内の文字はデッキのフォントで描画
 :::
@@ -312,6 +312,7 @@ UAX #14[^uax14] に従う
 
 ## 出力と発表
 
+- `koma new talk.md` でひな形を作成
 - `koma build talk.md` の既定の出力は PDF・HTML・JSON。`--png` `--svg` も指定可能
 - HTML の操作：→ / Space で次へ、← で前へ、N でノート、F で全画面
 - 連続するスライドで同じ `#id` を持つ要素は、HTML では位置が補間される
