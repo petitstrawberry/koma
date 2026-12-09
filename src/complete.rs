@@ -222,16 +222,32 @@ enum Zone {
     Math,
 }
 
+/// The mark and length of a code fence a line opens or closes.
+fn fence(t: &str) -> Option<(char, usize)> {
+    let c = t.chars().next().filter(|c| matches!(c, '`' | '~'))?;
+    let n = t.chars().take_while(|&x| x == c).count();
+    (n >= 3).then_some((c, n))
+}
+
 /// Where the line at `line_start` is: the lines before it decide.
 fn zone(text: &str, line_start: usize) -> Zone {
     let mut zone = Zone::Body;
+    // A code block ends at a fence of its own mark, at least as long, with
+    // nothing after it: a deck may show a shorter fence inside one.
+    let mut open: Option<(char, usize)> = None;
     for (n, line) in text[..line_start].lines().enumerate() {
         let t = line.trim();
         zone = match zone {
             Zone::Body if n == 0 && t == "---" => Zone::FrontMatter,
             Zone::FrontMatter if t == "---" => Zone::Body,
-            Zone::Body if t.starts_with("```") || t.starts_with("~~~") => Zone::Code,
-            Zone::Code if t.starts_with("```") || t.starts_with("~~~") => Zone::Body,
+            Zone::Body if fence(t).is_some() => {
+                open = fence(t);
+                Zone::Code
+            }
+            Zone::Code => match (open, fence(t)) {
+                (Some((c, n)), Some((d, m))) if c == d && m >= n && t.trim_start_matches(d).trim().is_empty() => Zone::Body,
+                _ => Zone::Code,
+            },
             // `$$ … $$` on one line opens and closes.
             Zone::Body if t.starts_with("$$") && !t[2..].contains("$$") => Zone::Math,
             Zone::Math if t.contains("$$") => Zone::Body,
@@ -497,6 +513,17 @@ mod tests {
     }
 
     const HEAD: &str = "---\nkoma: 1\n---\n\n";
+
+    /// A code block that shows a fence ends at its own, longer one: what
+    /// follows is the deck again, and inside it nothing is offered.
+    #[test]
+    fn a_fence_shown_in_code_does_not_end_the_block() {
+        let shown = format!("{HEAD}````md\n```rust\nfn main() {{}}\n```\n");
+        assert!(at(&format!("{shown}::: c|")).1.is_empty());
+        let (typed, items) = at(&format!("{shown}````\n\n::: c|"));
+        assert_eq!(typed, "c");
+        assert!(items.contains(&"callout".to_string()), "{items:?}");
+    }
 
     #[test]
     fn layouts_after_a_separator() {
