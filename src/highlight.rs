@@ -16,7 +16,29 @@ pub enum Palette {
     GitHub,
 }
 
-pub fn runs(lang: Option<&str>, line: &str, size: f32, fg: Color, palette: Palette) -> Vec<Run> {
+/// The colours of highlighted code.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CodeColors {
+    pub keyword: Color,
+    pub string: Color,
+    pub comment: Color,
+    pub number: Color,
+    pub type_: Color,
+}
+
+impl Palette {
+    pub fn colors(self) -> CodeColors {
+        let col = |hex: &str| Color::hex(hex).unwrap();
+        let (keyword, string, comment, number, type_) = match self {
+            Palette::Dark => (col("#d29be0"), col("#9bcf87"), col("#8d939c"), col("#e6b36e"), col("#7db6ec")),
+            Palette::GitHub => (col("#cf222e"), col("#0a3069"), col("#59636e"), col("#0550ae"), col("#8250df")),
+            Palette::Light => (col("#a626a4"), col("#2c7a2c"), col("#666870"), col("#975400"), col("#24649f")),
+        };
+        CodeColors { keyword, string, comment, number, type_ }
+    }
+}
+
+pub fn runs(lang: Option<&str>, line: &str, size: f32, fg: Color, colors: &CodeColors) -> Vec<Run> {
     let kw: &[&str] = match lang {
         Some("rust" | "rs") => RUST,
         Some("c" | "cpp" | "h") => C,
@@ -28,12 +50,7 @@ pub fn runs(lang: Option<&str>, line: &str, size: f32, fg: Color, palette: Palet
         Some(_) => "//",
         None => "\u{0}",
     };
-    let col = |hex: &str| Color::hex(hex).unwrap();
-    let (c_kw, c_str, c_com, c_num, c_ty) = match palette {
-        Palette::Dark => (col("#d29be0"), col("#9bcf87"), col("#8d939c"), col("#e6b36e"), col("#7db6ec")),
-        Palette::GitHub => (col("#cf222e"), col("#0a3069"), col("#59636e"), col("#0550ae"), col("#8250df")),
-        Palette::Light => (col("#a626a4"), col("#2c7a2c"), col("#666870"), col("#975400"), col("#24649f")),
-    };
+    let CodeColors { keyword: c_kw, string: c_str, comment: c_com, number: c_num, type_: c_ty } = *colors;
     let mut out: Vec<Run> = Vec::new();
     let push = |out: &mut Vec<Run>, text: &str, color: Color, bold: bool| {
         if text.is_empty() {

@@ -9,9 +9,6 @@ rule = "#d1d9e0"
 mark = "#fff8c5"
 callout = ["#0969da", "#1a7f37", "#9a6700"]
 
-[text]
-code-palette = "github"
-
 [style]
 title-bar = false
 section-fill = false
@@ -19,3 +16,6 @@ bullet = "•"
 bullet-accent = false
 heading-rule = true
 callout-fill = false
+
+[code]
+palette = "github"

@@ -1,4 +1,5 @@
-# koma の既定のテーマ。ほかのテーマも、base を書かなければこの値から始まる。
+# 白地に赤のアクセント。koma の既定のテーマ。
+# ほかのテーマも、base を書かなければこの値から始まる。
 # 自分のテーマを作るときは、このファイルを写して書き換えるか、
 # base = "default" として変えたい値だけを書く。
 
@@ -21,7 +22,6 @@ code = 23
 small = 18
 line-height = 1.45
 heading-font = "sans"     # sans | serif
-code-palette = "light"    # light | dark | github
 
 [layout]
 padding = [60, 80, 64, 80]   # 上, 右, 下, 左
@@ -39,3 +39,25 @@ code-radius = 12
 header-band = false       # 先頭の # / ## をスライド上端の帯にする
 title-align = "left"      # 表紙の段落: left | right
 page-number = "normal"    # normal | bold
+
+[code]
+palette = "light"         # light | dark | github。下の 5 色をまとめて決める
+# 1 色ずつ変えるときは palette の後に書く
+# keyword = "#a626a4"
+# string = "#2c7a2c"
+# comment = "#666870"
+# number = "#975400"
+# type = "#24649f"
+
+[fonts]
+# 書かなければ、koma に内蔵のフォント（Noto Sans JP など）を使う
+# text = ["Noto Sans JP", "Hiragino Sans"]   # 本文と見出し。候補を前から順に探す
+# mono = "Noto Sans Mono"                    # コード
+# math = "NewComputerModern Math"            # 数式（OpenType MATH を持つもの）
+# serif = "Noto Serif JP"                    # 数式中の \text{}
+# regular = "fonts/MyFont-Regular.otf"       # フォントファイル（このテーマファイルからの相対パス）
+# bold = "fonts/MyFont-Bold.otf"
+
+[page]
+aspect = "16:9"           # 16:9（1280×720）| 4:3（960×720）
+paginate = true           # ページ番号を出す

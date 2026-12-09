@@ -38,6 +38,12 @@ struct ThemeFile {
     layout: Layout,
     #[serde(default)]
     style: Look,
+    #[serde(default)]
+    code: Code,
+    #[serde(default)]
+    fonts: Fonts,
+    #[serde(default)]
+    page: Page,
 }
 
 #[derive(Deserialize, Default)]
@@ -64,7 +70,61 @@ struct Text {
     small: Option<f32>,
     line_height: Option<f32>,
     heading_font: Option<HeadingFont>,
-    code_palette: Option<Palette>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+struct Code {
+    /// Sets all the colours below; those written next to it override it.
+    palette: Option<Palette>,
+    keyword: Option<Hex>,
+    string: Option<Hex>,
+    comment: Option<Hex>,
+    number: Option<Hex>,
+    r#type: Option<Hex>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+struct Fonts {
+    text: Option<Families>,
+    mono: Option<Families>,
+    math: Option<Families>,
+    serif: Option<Families>,
+    /// Font files, relative to the theme file.
+    regular: Option<String>,
+    bold: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged, expecting = "a font family name, or a list of them")]
+enum Families {
+    One(String),
+    Many(Vec<String>),
+}
+
+impl Families {
+    fn list(&self) -> Vec<String> {
+        match self {
+            Families::One(f) => vec![f.clone()],
+            Families::Many(v) => v.clone(),
+        }
+    }
+}
+
+#[derive(Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+struct Page {
+    aspect: Option<Aspect>,
+    paginate: Option<bool>,
+}
+
+#[derive(Deserialize, Clone, Copy)]
+enum Aspect {
+    #[serde(rename = "16:9")]
+    Wide,
+    #[serde(rename = "4:3")]
+    Standard,
 }
 
 #[derive(Deserialize, Default)]
@@ -123,7 +183,8 @@ impl<'de> Deserialize<'de> for Hex {
 }
 
 impl ThemeFile {
-    fn apply(&self, t: &mut Tokens) {
+    /// `here` is the theme file's directory, for the font files it names.
+    fn apply(&self, t: &mut Tokens, here: &Path) {
         fn set<T: Clone>(dst: &mut T, v: &Option<T>) {
             if let Some(v) = v {
                 *dst = v.clone();
@@ -152,7 +213,6 @@ impl ThemeFile {
                 HeadingFont::Serif => FontId::Serif,
             };
         }
-        set(&mut t.code_palette, &x.code_palette);
         if let Some([top, right, bottom, left]) = self.layout.padding {
             t.pad = crate::base::Edges { top, right, bottom, left };
         }
@@ -173,6 +233,35 @@ impl ThemeFile {
         if let Some(w) = s.page_number {
             t.num_bold = matches!(w, Weight::Bold);
         }
+        let k = &self.code;
+        if let Some(p) = k.palette {
+            t.code_colors = p.colors();
+        }
+        let cc = &mut t.code_colors;
+        for (dst, v) in [(&mut cc.keyword, &k.keyword), (&mut cc.string, &k.string), (&mut cc.comment, &k.comment), (&mut cc.number, &k.number), (&mut cc.type_, &k.r#type)] {
+            if let Some(h) = v {
+                *dst = h.0;
+            }
+        }
+        let f = &self.fonts;
+        for (dst, v) in [(&mut t.font, &f.text), (&mut t.font_mono, &f.mono), (&mut t.font_math, &f.math), (&mut t.font_serif, &f.serif)] {
+            if let Some(v) = v {
+                *dst = v.list();
+            }
+        }
+        if let Some(p) = &f.regular {
+            t.font_regular = Some(here.join(p));
+        }
+        if let Some(p) = &f.bold {
+            t.font_bold = Some(here.join(p));
+        }
+        if let Some(a) = self.page.aspect {
+            t.canvas = match a {
+                Aspect::Wide => crate::base::Size { w: 1280.0, h: 720.0 },
+                Aspect::Standard => crate::base::Size { w: 960.0, h: 720.0 },
+            };
+        }
+        set(&mut t.paginate, &self.page.paginate);
     }
 }
 
@@ -227,7 +316,7 @@ fn load_into(name: &str, dir: &Path, t: &mut Tokens, files: &mut Vec<PathBuf>, c
     if let Some(base) = &file.base {
         load_into(base, &here, t, files, chain)?;
     }
-    file.apply(t);
+    file.apply(t, &here);
     Ok(())
 }
 
@@ -281,6 +370,24 @@ mod tests {
         let mut t = Tokens::default();
         load("child.toml", &dir, &mut t, &mut Vec::new()).ok().unwrap();
         assert!(t.header_band && t.accent == Color::hex("#123456").unwrap());
+        std::fs::create_dir_all(dir.join("sub")).unwrap();
+        write(
+            "sub/more.toml",
+            "base = \"dark\"\n[code]\npalette = \"github\"\nkeyword = \"#111111\"\n[fonts]\ntext = \"Hiragino Sans\"\nmono = [\"A\", \"B\"]\nregular = \"f/R.otf\"\n[page]\naspect = \"4:3\"\npaginate = false\n",
+        );
+        let mut t = Tokens::default();
+        let mut files = Vec::new();
+        load("./sub/more.toml", &dir, &mut t, &mut files).ok().unwrap();
+        let gh = Palette::GitHub.colors();
+        assert_eq!(t.code_colors.keyword, Color::hex("#111111").unwrap());
+        assert_eq!(t.code_colors.string, gh.string);
+        assert_eq!(t.font, vec!["Hiragino Sans".to_string()]);
+        assert_eq!(t.font_mono, vec!["A".to_string(), "B".to_string()]);
+        assert_eq!(t.font_regular, Some(dir.join("sub/f/R.otf")));
+        assert!(t.canvas.w == 960.0 && !t.paginate && t.dark);
+        assert_eq!(files, vec![dir.join("sub/more.toml")]);
+        write("aspect.toml", "[page]\naspect = \"3:2\"\n");
+        assert!(err("aspect.toml").contains("aspect.toml:2:"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

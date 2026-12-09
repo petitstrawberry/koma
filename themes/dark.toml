@@ -10,8 +10,8 @@ rule = "#33373e"
 mark = "#6a5410"
 callout = ["#79a8f0", "#62c28c", "#e5a54e"]
 
-[text]
-code-palette = "dark"
-
 [style]
 section-fill = false
+
+[code]
+palette = "dark"

@@ -27,6 +27,7 @@ koma build <deck.md> [-o DIR] [--pdf] [--html] [--svg] [--png] [--json] [--hando
 koma check <deck.md>
 koma watch <deck.md> [-o DIR] [--pdf] [--html] [--port N]
 koma new <deck.md> [--theme NAME]
+koma theme [NAME]
 ```
 
 | コマンド | 内容 |
@@ -34,7 +35,8 @@ koma new <deck.md> [--theme NAME]
 | `build` | デッキをビルドする。出力形式を指定しない場合は PDF・HTML・JSON |
 | `check` | 診断だけを表示する。何も書き出さない |
 | `watch` | ファイルが変わるたびにビルドし直す。`--pdf`（既定）は PDF を OS の既定のビューワーで開き、`--html` は HTML を配信してブラウザで開く |
-| `new` | 新しいデッキのファイルを書き出す。`--theme` でテーマを指定できる。既存のファイルは上書きしない |
+| `new` | 新しいデッキのファイルを書き出す。`--theme` でテーマ名かテーマファイルのパスを指定できる。既存のファイルは上書きしない |
+| `theme` | 組み込みのテーマを一覧する。`koma theme lab` のように名前を付けると、そのテーマを TOML で書き出す（[テーマファイル](#テーマファイル)） |
 
 | オプション | 内容 |
 |:--|:--|
@@ -142,19 +144,23 @@ base = "lab"
 accent = "#1f5f8b"
 ```
 
-組み込みのテーマも同じ形式のファイルです（リポジトリの `themes/`）。書けるキーと既定値は [`themes/default.toml`](../themes/default.toml) にすべて載っています。
+組み込みのテーマも同じ形式のファイルです（リポジトリの `themes/`）。`koma theme lab > talk.toml` で書き出して、書き換えて使うこともできます。書けるキーと既定値は [`themes/default.toml`](../themes/default.toml) にすべて載っています。
 
 | 表 | キー |
 |:--|:--|
 | `[colors]` | `bg` `fg` `muted` `accent` `code-bg` `rule` `mark`（`#rrggbb`）、`callout`（note・tip・warn の 3 色の配列） |
-| `[text]` | `body` `h1` `h2` `h3` `code` `small`（px）、`line-height`、`heading-font`（`sans` / `serif`）、`code-palette`（`light` / `dark` / `github`） |
+| `[text]` | `body` `h1` `h2` `h3` `code` `small`（px）、`line-height`、`heading-font`（`sans` / `serif`） |
 | `[layout]` | `padding`（上・右・下・左の配列）、`gap` |
 | `[style]` | `title-bar` `section-fill` `bullet-accent` `heading-rule` `callout-fill` `header-band`（`true` / `false`）、`bullet` `sub-bullet`（記号）、`code-radius`、`title-align`（`left` / `right`）、`page-number`（`normal` / `bold`） |
+| `[code]` | `palette`（`light` / `dark` / `github`）。`keyword` `string` `comment` `number` `type` で 1 色ずつ上書きできる |
+| `[fonts]` | `text` `mono` `math` `serif`（フォントファミリー名、または候補の配列）、`regular` `bold`（フォントファイル。テーマファイルからの相対パス） |
+| `[page]` | `aspect`（`"16:9"` / `"4:3"`）、`paginate`（`true` / `false`） |
 
 - 背景が暗い色なら、コードの色と callout は自動で暗い地向けになります
 - 知らないキーや色の書き間違いは、ファイルの行と列を示して報告します
-- デッキ設定の `accent`・`bg`・`fg`・`font-size` は、テーマファイルの値より優先されます
-- `koma watch` はテーマファイルの変更でも再ビルドします
+- デッキ設定（`accent`・`bg`・`fg`・`font-size`・`aspect`・`paginate`・フォント類）は、テーマファイルの値より優先されます
+- `[fonts]` のキーはデッキ設定の `font`・`font-mono`・`font-math`・`font-serif`・`font-regular`・`font-bold` に当たります
+- `koma watch` はテーマファイルとそこで指定したフォントファイルの変更でも再ビルドします
 
 ## スライドとレイアウト
 

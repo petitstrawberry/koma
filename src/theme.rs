@@ -34,8 +34,9 @@ pub struct Tokens {
     pub line_height: f32,
     pub paginate: bool,
     pub title: String,
-    pub font_regular: Option<String>,
-    pub font_bold: Option<String>,
+    /// Font files, resolved against the deck or the theme file that named them.
+    pub font_regular: Option<PathBuf>,
+    pub font_bold: Option<PathBuf>,
     pub font: Vec<String>,
     pub font_mono: Vec<String>,
     pub font_math: Vec<String>,
@@ -56,7 +57,7 @@ pub struct Tokens {
     /// Callouts get a tinted background (otherwise only the edge bar).
     pub callout_fill: bool,
     /// Code colours.
-    pub code_palette: crate::highlight::Palette,
+    pub code_colors: crate::highlight::CodeColors,
     /// Callout colours: note, tip, warn.
     pub callout: [Color; 3],
     /// Marker of nested bullet items.
@@ -117,7 +118,7 @@ impl Default for Tokens {
             dark: false,
             heading_rule: false,
             callout_fill: true,
-            code_palette: crate::highlight::Palette::Light,
+            code_colors: crate::highlight::Palette::Light.colors(),
             callout: [Color::hex("#2f6fde").unwrap(), Color::hex("#1f8a4c").unwrap(), Color::hex("#b86e00").unwrap()],
             sub_bullet: "–".into(),
             code_radius: 12.0,
@@ -187,8 +188,8 @@ pub fn tokens_from_config(deck: &Deck, base_dir: &std::path::Path, diags: &mut D
                 "false" => t.paginate = false,
                 _ => bad(diags, "`true` or `false`"),
             },
-            "font-regular" => t.font_regular = Some(e.value.clone()),
-            "font-bold" => t.font_bold = Some(e.value.clone()),
+            "font-regular" => t.font_regular = Some(base_dir.join(&e.value)),
+            "font-bold" => t.font_bold = Some(base_dir.join(&e.value)),
             "font" | "font-mono" | "font-math" | "font-serif" => {
                 let list: Vec<String> = e.value.split(',').map(|f| f.trim().trim_matches('"').to_string()).filter(|f| !f.is_empty()).collect();
                 if list.is_empty() {
@@ -600,7 +601,7 @@ impl<'a> Builder<'a> {
                 let size = t.code * b.attrs.num("size", b.span, self.diags).unwrap_or(1.0) * self.scale;
                 let mut kids = Vec::new();
                 for (i, line) in lines.iter().enumerate() {
-                    let runs = crate::highlight::runs(lang.as_deref(), line, size, self.fg, self.t.code_palette);
+                    let runs = crate::highlight::runs(lang.as_deref(), line, size, self.fg, &self.t.code_colors);
                     let mut op = Vec::new();
                     for h in highlights {
                         op.push((h.step, if h.lines.contains(&(i + 1)) { 1.0 } else { 0.3 }));

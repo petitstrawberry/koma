@@ -15,7 +15,6 @@ h2 = 38
 h3 = 32
 code = 20
 small = 17
-code-palette = "github"
 
 [layout]
 padding = [64, 40, 56, 40]
@@ -29,3 +28,6 @@ code-radius = 0
 header-band = true
 title-align = "right"
 page-number = "bold"
+
+[code]
+palette = "github"

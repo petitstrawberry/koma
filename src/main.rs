@@ -45,8 +45,10 @@ fn usage() -> ExitCode {
     eprintln!(
         "usage: koma <build|check|watch> <deck.md> [-o DIR] [--pdf] [--html] [--svg] [--png] [--json] [--handout] [--force]\n\
        koma watch <deck.md> [--pdf] [--html] [--port N]\n\
-       koma new <deck.md> [--theme NAME]\n\n\
+       koma new <deck.md> [--theme NAME]\n\
+       koma theme [NAME]\n\n\
          new     write a new deck to start from\n\
+         theme   list the built-in themes, or print one as TOML to start your own from\n\
          build   compile the deck (default outputs: pdf, html, json)\n\
          check   report diagnostics only\n\
          watch   rebuild on every change and open the result (default: --pdf)\n\
@@ -84,6 +86,9 @@ fn parse_args() -> Option<Args> {
 }
 
 fn main() -> ExitCode {
+    if std::env::args().nth(1).as_deref() == Some("theme") {
+        return theme_cmd(std::env::args().nth(2).as_deref());
+    }
     let Some(args) = parse_args() else { return usage() };
     match args.cmd.as_str() {
         "build" | "check" => compile(&args, false).code,
@@ -120,6 +125,28 @@ fn template(title: &str, theme: &str) -> String {
          :::\n",
         theme::KOMA_SYNTAX
     )
+}
+
+/// `koma theme`: the built-in themes, or one of them as a file.
+fn theme_cmd(name: Option<&str>) -> ExitCode {
+    let Some(name) = name else {
+        for (n, text) in theme_file::BUILTIN {
+            let about = text.lines().next().and_then(|l| l.strip_prefix("# ")).unwrap_or("");
+            println!("{n:8} {about}");
+        }
+        eprintln!("\nkoma theme NAME > my.toml writes one out; then theme: ./my.toml in the deck");
+        return ExitCode::SUCCESS;
+    };
+    match theme_file::BUILTIN.iter().find(|(n, _)| *n == name) {
+        Some((_, text)) => {
+            print!("{text}");
+            ExitCode::SUCCESS
+        }
+        None => {
+            eprintln!("error: there is no theme `{name}`\n  = hint: {}", source::hint_for(name, theme::THEMES));
+            ExitCode::from(1)
+        }
+    }
 }
 
 fn new_deck(args: &Args) -> ExitCode {
@@ -192,8 +219,8 @@ fn compile(args: &Args, live: bool) -> Outcome {
         mono: tokens.font_mono.clone(),
         math: tokens.font_math.clone(),
         serif: tokens.font_serif.clone(),
-        regular_file: tokens.font_regular.as_ref().map(|p| base_dir.join(p)),
-        bold_file: tokens.font_bold.as_ref().map(|p| base_dir.join(p)),
+        regular_file: tokens.font_regular.clone(),
+        bold_file: tokens.font_bold.clone(),
         dirs: vec![],
     };
     let deck_fonts = base_dir.join("fonts");

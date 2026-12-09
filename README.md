@@ -43,6 +43,7 @@ Nix の場合は、この flake の `packages.default` を普段の方法（`nix
 
 ```sh
 koma new talk.md            # 新しいデッキを作る（--theme github などでテーマを指定）
+koma theme lab > talk.toml  # 組み込みのテーマを書き出す（theme: ./talk.toml で使う）
 koma watch talk.md --pdf    # PDF をビューワーで開き、保存するたびに作り直す
 koma watch talk.md --html   # ブラウザで開き、保存するたびに更新する
 ```
