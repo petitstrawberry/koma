@@ -37,7 +37,7 @@ Cargo の場合（Rust 1.85 以降）:
 cargo install --git https://github.com/petitstrawberry/koma
 ```
 
-Nix の場合は、この flake の `packages.default` を普段の方法（`nix profile`、home-manager、NixOS の設定など）で入れてください。Nix 版には PNG の書き出しに使う `rsvg-convert` が同梱されています。Cargo で入れた場合は librsvg を別に入れてください。
+Nix の場合は、この flake の `packages.default` を普段の方法（`nix profile`、home-manager、NixOS の設定など）でインストールしてください。Nix 版には PNG の書き出しに使う `rsvg-convert` が同梱されています。Cargo でインストールした場合は、librsvg を別にインストールしてください。
 
 ## Quick Start
 
