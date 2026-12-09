@@ -7,6 +7,7 @@ pub const FONTS: &[(&str, &[u8])] = &[
     ("NotoSansJP-Bold.otf", include_bytes!("../fonts/NotoSansJP-Bold.otf")),
     ("NotoSansMono-Regular.ttf", include_bytes!("../fonts/NotoSansMono-Regular.ttf")),
     ("NotoSansMono-Bold.ttf", include_bytes!("../fonts/NotoSansMono-Bold.ttf")),
+    ("NotoSerifJP-Regular.otf", include_bytes!("../fonts/NotoSerifJP-Regular.otf")),
     ("NewCMMath-Book.otf", include_bytes!("../fonts/NewCMMath-Book.otf")),
 ];
 

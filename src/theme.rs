@@ -39,6 +39,7 @@ pub struct Tokens {
     pub font: Vec<String>,
     pub font_mono: Vec<String>,
     pub font_math: Vec<String>,
+    pub font_serif: Vec<String>,
 }
 
 impl Default for Tokens {
@@ -68,11 +69,12 @@ impl Default for Tokens {
             font: Vec::new(),
             font_mono: Vec::new(),
             font_math: Vec::new(),
+            font_serif: Vec::new(),
         }
     }
 }
 
-const CONFIG_KEYS: &[&str] = &["title", "aspect", "accent", "bg", "fg", "font-size", "paginate", "font", "font-mono", "font-math", "font-regular", "font-bold"];
+const CONFIG_KEYS: &[&str] = &["title", "aspect", "accent", "bg", "fg", "font-size", "paginate", "font", "font-mono", "font-math", "font-serif", "font-regular", "font-bold"];
 
 pub fn tokens_from_config(deck: &Deck, diags: &mut Diags) -> Tokens {
     let mut t = Tokens::default();
@@ -111,7 +113,7 @@ pub fn tokens_from_config(deck: &Deck, diags: &mut Diags) -> Tokens {
             },
             "font-regular" => t.font_regular = Some(e.value.clone()),
             "font-bold" => t.font_bold = Some(e.value.clone()),
-            "font" | "font-mono" | "font-math" => {
+            "font" | "font-mono" | "font-math" | "font-serif" => {
                 let list: Vec<String> = e.value.split(',').map(|f| f.trim().trim_matches('"').to_string()).filter(|f| !f.is_empty()).collect();
                 if list.is_empty() {
                     bad(diags, "font family names, e.g. `Noto Sans CJK JP, Hiragino Sans`");
@@ -119,6 +121,8 @@ pub fn tokens_from_config(deck: &Deck, diags: &mut Diags) -> Tokens {
                     t.font = list;
                 } else if e.key == "font-math" {
                     t.font_math = list;
+                } else if e.key == "font-serif" {
+                    t.font_serif = list;
                 } else {
                     t.font_mono = list;
                 }
@@ -1111,6 +1115,7 @@ fn bold(f: FontId) -> FontId {
         FontId::Sans | FontId::SansBold => FontId::SansBold,
         FontId::Mono | FontId::MonoBold => FontId::MonoBold,
         FontId::Math => FontId::Math,
+        FontId::Serif | FontId::SerifBold => FontId::SerifBold,
     }
 }
 

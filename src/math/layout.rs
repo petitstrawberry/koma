@@ -254,7 +254,7 @@ impl<'a> Ctx<'a> {
         // Characters the text font lacks come from the main text font.
         let mut segs: Vec<(FontId, String)> = Vec::new();
         for ch in text.chars() {
-            let f = if font != FontId::Sans && self.fonts.get(font).face.glyph_index(ch).is_none() { FontId::Sans } else { font };
+            let f = if font != FontId::Sans && self.fonts.get(font).face.glyph_index(ch).is_none() && !ch.is_whitespace() { FontId::Sans } else { font };
             match segs.last_mut() {
                 Some((lf, s)) if *lf == f => s.push(ch),
                 _ => segs.push((f, ch.to_string())),
@@ -460,8 +460,8 @@ impl<'a> Ctx<'a> {
             Node::Sym { ch, class, var } => (*class, self.char_box(*ch, *var, st)),
             Node::Text { text, font } => {
                 let f = match font {
-                    TextFont::Regular => FontId::Sans,
-                    TextFont::Bold => FontId::SansBold,
+                    TextFont::Regular => FontId::Serif,
+                    TextFont::Bold => FontId::SerifBold,
                     TextFont::Mono => FontId::Mono,
                 };
                 (Class::Ord, self.text_box(text, f, st))

@@ -16,6 +16,9 @@ pub enum FontId {
     MonoBold = 3,
     /// A font with an OpenType MATH table.
     Math = 4,
+    /// Mincho, for text inside formulas (`\text{...}`), which sits with the serif math.
+    Serif = 5,
+    SerifBold = 6,
 }
 
 pub struct FontEntry {
@@ -49,6 +52,8 @@ const DEFAULT_SANS: &[&str] = &[
 ];
 /// Monospaced faces that also have Japanese glyphs (code comments are often Japanese).
 /// Then Latin-only ones; their missing Japanese glyphs come from the text font.
+/// Mincho faces, for text inside formulas.
+const DEFAULT_SERIF: &[&str] = &["Noto Serif CJK JP", "Noto Serif JP", "Source Han Serif JP", "Source Han Serif", "Hiragino Mincho ProN", "Hiragino Mincho Pro", "Yu Mincho", "IPAexMincho", "IPAMincho"];
 /// Fonts with an OpenType MATH table; Computer Modern first, so formulas look as in LaTeX.
 const DEFAULT_MATH: &[&str] = &["NewComputerModern Math", "Latin Modern Math", "STIX Two Math", "Libertinus Math", "Cambria Math", "Noto Sans Math"];
 const DEFAULT_MONO: &[&str] = &["Noto Sans Mono CJK JP", "Source Han Code JP", "HackGen", "PlemolJP", "UDEV Gothic", "Osaka-Mono", "MS Gothic", "Noto Sans Mono"];
@@ -60,6 +65,7 @@ pub struct FontRequest {
     pub sans: Vec<String>,
     pub mono: Vec<String>,
     pub math: Vec<String>,
+    pub serif: Vec<String>,
     pub regular_file: Option<PathBuf>,
     pub bold_file: Option<PathBuf>,
     /// Searched before the system fonts, in this order.
@@ -205,6 +211,25 @@ impl Fonts {
                 picked.push(m);
             }
         }
+        let serif_list = if req.serif.is_empty() { owned(DEFAULT_SERIF) } else { req.serif.clone() };
+        match query(&serif_list, 400) {
+            Some(id) => {
+                let s = from_db("serif", id, &mut read)?;
+                let sb = match query(std::slice::from_ref(&s.3), 700).filter(|&id| face_of(id).map_or(false, |f| f.2 >= 600)) {
+                    Some(id) => from_db("serif bold", id, &mut read)?,
+                    None => ("serif bold", s.1, s.2, s.3.clone(), s.4.clone()),
+                };
+                picked.push(s);
+                picked.push(sb);
+            }
+            None => {
+                diags.note(None, format!("no Mincho font found ({}); text in formulas uses `{}`", serif_list.join(", "), picked[0].3)).hint("install one, or name it with `font-serif: ...`");
+                let (r, b) = (&picked[0], &picked[1]);
+                let (s, sb) = (("serif", r.1, r.2, r.3.clone(), r.4.clone()), ("serif bold", b.1, b.2, b.3.clone(), b.4.clone()));
+                picked.push(s);
+                picked.push(sb);
+            }
+        }
 
         let mut list = Vec::new();
         let mut resolved = Vec::new();
@@ -229,6 +254,7 @@ impl Fonts {
                     "regular" => "text",
                     "mono" => "code",
                     "math" => "math",
+                    "serif" => "math text",
                     _ => return None,
                 };
                 Some(format!("{label} = {} ({}#{})", r.family, r.file, r.index))
@@ -410,6 +436,8 @@ fn fallbacks(id: FontId) -> &'static [FontId] {
         FontId::Mono => &[FontId::Mono, FontId::Sans],
         FontId::MonoBold => &[FontId::MonoBold, FontId::SansBold, FontId::Sans],
         FontId::Math => &[FontId::Math, FontId::Sans],
+        FontId::Serif => &[FontId::Serif, FontId::Sans],
+        FontId::SerifBold => &[FontId::SerifBold, FontId::Serif, FontId::SansBold, FontId::Sans],
     }
 }
 
