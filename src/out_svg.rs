@@ -220,11 +220,7 @@ html,body{margin:0;height:100%;background:#16171a;overflow:hidden;font-family:sy
 #frame{position:relative;aspect-ratio:{{RATIO}};width:min(100vw,calc(100vh*{{RATIO}}));box-shadow:0 10px 40px rgba(0,0,0,.45)}
 svg.slide{position:absolute;inset:0;width:100%;height:100%;display:none}
 svg.slide.on{display:block}
-svg.slide g[data-op]{transition:opacity .28s ease}
-svg.slide.enter{animation:fade .35s ease}
-@keyframes fade{from{opacity:0}to{opacity:1}}
 .morph{transition:transform .6s cubic-bezier(.2,.7,.2,1)!important;transform-box:view-box;transform-origin:0 0}
-.flyin{animation:fade .45s ease .15s both}
 #bar{position:absolute;left:0;bottom:0;height:3px;background:#c8102e;transition:width .3s}
 #notes{position:absolute;right:16px;bottom:16px;max-width:42vw;max-height:40vh;overflow:auto;background:rgba(20,20,24,.92);color:#eee;padding:14px 18px;border-radius:12px;font-size:15px;line-height:1.6;white-space:pre-wrap;display:none}
 #notes.on{display:block}
@@ -258,12 +254,10 @@ function show(i,k,animate){
     prev.classList.remove('on');
     next.classList.add('on');
     applyStep(next,k);
-    let matched=0;
     if(animate){
       for(const g of next.querySelectorAll('g[data-key]')){
         const a=old.get(g.dataset.key); if(!a) continue;
         const b=rect(g); if(b[2]<1||b[3]<1) continue;
-        matched++;
         const sx=a[2]/b[2], sy=a[3]/b[3];
         g.classList.remove('morph');
         g.style.transform=`translate(${a[0]}px,${a[1]}px) scale(${sx},${sy}) translate(${-b[0]}px,${-b[1]}px)`;
@@ -272,9 +266,6 @@ function show(i,k,animate){
         g.classList.add('morph');
         g.style.transform='';
       }
-      next.classList.remove('enter'); void next.getBoundingClientRect();
-      if(!matched) next.classList.add('enter');
-      else for(const el of [...next.children].slice(1)){ if(!el.matches('g[data-key]')&&!el.querySelector('g[data-key]')){el.classList.remove('flyin');void el.getBoundingClientRect();el.classList.add('flyin');}}
     }
   } else applyStep(next,k);
   cur=i; step=k;
