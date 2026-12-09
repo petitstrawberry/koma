@@ -31,3 +31,7 @@ wasmtime = { version = "51.0.1", optional = true, default-features = false, feat
 wasmtime-wasi = { version = "51.0.1", optional = true, default-features = false, features = ["p2"] }
 # Runs each plugin call so it can be cancelled at its time limit.
 tokio = { version = "1.51", optional = true, default-features = false, features = ["rt", "time", "sync"] }
+
+# No JIT on iOS: plugins run in wasmtime's interpreter, Pulley.
+[target.'cfg(any(target_os = "ios", target_os = "tvos", target_os = "visionos"))'.dependencies]
+wasmtime = { version = "51.0.1", optional = true, default-features = false, features = ["pulley"] }

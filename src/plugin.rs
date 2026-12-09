@@ -324,6 +324,10 @@ pub mod host {
             }
             let mut cfg = Config::new();
             cfg.consume_fuel(true);
+            // iOS and its kin let no app write machine code and run it, so
+            // there plugins are compiled to Pulley, wasmtime's interpreter.
+            #[cfg(any(target_os = "ios", target_os = "tvos", target_os = "visionos"))]
+            cfg.target("pulley64").map_err(|e| format!("cannot start the plugin runtime: {e}"))?;
             let engine = Engine::new(&cfg).map_err(|e| format!("cannot start the plugin runtime: {e}"))?;
             let mut linker: Linker<State> = Linker::new(&engine);
             wasmtime_wasi::p2::add_to_linker_async(&mut linker).map_err(|e| format!("cannot start the plugin runtime: {e}"))?;
