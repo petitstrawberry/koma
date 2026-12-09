@@ -20,21 +20,21 @@ Markdown で書いたスライドを PDF・HTML・PNG などに出力します�
 
 ## インストール
 
-Nix を使う場合:
+Nix の場合:
 
 ```sh
-nix run github:petitstrawberry/koma -- build deck.md
+nix profile install github:petitstrawberry/koma
 ```
 
-Cargo を使う場合:
+インストールせずに一度だけ使うなら `nix run github:petitstrawberry/koma -- new talk.md` のように実行できます。
+
+Cargo の場合（Rust 1.85 以降）:
 
 ```sh
-git clone https://github.com/petitstrawberry/koma
-cd koma
-cargo install --path .
+cargo install --git https://github.com/petitstrawberry/koma
 ```
 
-PNG を書き出すには `rsvg-convert`（librsvg）が必要です。Nix 版には同梱されています。
+どちらも `koma` コマンドが入ります。PNG を書き出すには `rsvg-convert`（librsvg）が必要です。Nix 版には同梱されています。
 
 ## Quick Start
 
