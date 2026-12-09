@@ -1,7 +1,9 @@
-//! `koma watch`: rebuild whenever an input changes, and serve the output
-//! directory over HTTP. The served HTML polls `/__koma/status` and reloads
-//! itself after a successful build, keeping its slide and step (the URL hash);
-//! a failed build shows the diagnostics over the page instead.
+//! `koma watch`: rebuild whenever an input changes, and open the result once.
+//! `--pdf` (the default) opens the PDF in the system viewer; `--html` serves
+//! the output directory over HTTP and opens the page. The served HTML polls
+//! `/__koma/status` and reloads itself after a successful build, keeping its
+//! slide and step (the URL hash); a failed build shows the diagnostics over
+//! the page instead.
 
 use crate::{compile, Args};
 use std::io::{BufRead, BufReader, Write};
@@ -41,18 +43,17 @@ pub fn run(args: &Args) -> ExitCode {
 
     let mut inputs = build(args, &status);
 
-    let listener = (args.port..args.port.saturating_add(20)).find_map(|p| TcpListener::bind(("127.0.0.1", p)).ok());
-    let Some(listener) = listener else {
-        eprintln!("error: no free port from {}", args.port);
-        return ExitCode::from(1);
-    };
-    let port = listener.local_addr().map(|a| a.port()).unwrap_or(args.port);
-    if args.formats.iter().any(|f| f == "html") {
-        eprintln!("\nserving http://127.0.0.1:{port}/{stem}.html  (Ctrl-C to stop)");
-    } else {
-        eprintln!("\nserving {} at http://127.0.0.1:{port}/  (add --html for a page that reloads itself)", out_dir.display());
-    }
-    {
+    let mut url = None;
+    if serves(args) {
+        let listener = (args.port..args.port.saturating_add(20)).find_map(|p| TcpListener::bind(("127.0.0.1", p)).ok());
+        let Some(listener) = listener else {
+            eprintln!("error: no free port from {}", args.port);
+            return ExitCode::from(1);
+        };
+        let port = listener.local_addr().map(|a| a.port()).unwrap_or(args.port);
+        let u = format!("http://127.0.0.1:{port}/{stem}.html");
+        eprintln!("\nserving {u}");
+        url = Some(u);
         let status = status.clone();
         let (dir, stem) = (out_dir.clone(), stem.clone());
         std::thread::spawn(move || {
@@ -64,6 +65,22 @@ pub fn run(args: &Args) -> ExitCode {
             }
         });
     }
+    // Open what is being watched, once: the PDF after the first build that
+    // writes one, and the page when serving.
+    let pdf = args.formats.iter().any(|f| f == "pdf").then(|| out_dir.join(format!("{stem}.pdf")));
+    let (mut pdf_open, mut url_open) = (pdf.is_none(), url.is_none());
+    let mut show = |pdf_open: &mut bool, url_open: &mut bool| {
+        if !*url_open {
+            open(std::ffi::OsStr::new(url.as_deref().unwrap_or_default()));
+            *url_open = true;
+        }
+        if let Some(p) = pdf.as_ref().filter(|p| !*pdf_open && p.exists()) {
+            open(p.as_os_str());
+            *pdf_open = true;
+        }
+    };
+    show(&mut pdf_open, &mut url_open);
+    eprintln!("watching {} (Ctrl-C to stop)", args.input.display());
 
     let mut seen = stamps(&inputs);
     loop {
@@ -77,11 +94,32 @@ pub fn run(args: &Args) -> ExitCode {
         eprintln!("\n── rebuilding ──");
         inputs = build(args, &status);
         seen = stamps(&inputs);
+        show(&mut pdf_open, &mut url_open);
     }
 }
 
+/// Opens a file or URL with the system's default application.
+fn open(what: &std::ffi::OsStr) {
+    let mut cmd = if cfg!(target_os = "macos") {
+        std::process::Command::new("open")
+    } else if cfg!(windows) {
+        let mut c = std::process::Command::new("cmd");
+        c.args(["/C", "start", ""]);
+        c
+    } else {
+        std::process::Command::new("xdg-open")
+    };
+    if let Err(e) = cmd.arg(what).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn() {
+        eprintln!("note: cannot open {}: {e}", what.to_string_lossy());
+    }
+}
+
+fn serves(args: &Args) -> bool {
+    args.formats.iter().any(|f| f == "html")
+}
+
 fn build(args: &Args, status: &Mutex<Status>) -> Vec<PathBuf> {
-    let o = compile(args, true);
+    let o = compile(args, serves(args));
     let mut s = status.lock().unwrap();
     s.version += 1;
     // Errors block the outputs, so the page on disk is still the last good one.

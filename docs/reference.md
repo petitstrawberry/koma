@@ -25,7 +25,7 @@
 ```
 koma build <deck.md> [-o DIR] [--pdf] [--html] [--svg] [--png] [--json] [--handout] [--force]
 koma check <deck.md>
-koma watch <deck.md> [-o DIR] [出力形式] [--port N]
+koma watch <deck.md> [-o DIR] [--pdf] [--html] [--port N]
 koma new <deck.md> [--theme NAME]
 ```
 
@@ -33,7 +33,7 @@ koma new <deck.md> [--theme NAME]
 |:--|:--|
 | `build` | デッキをビルドする。出力形式を指定しない場合は PDF・HTML・JSON |
 | `check` | 診断だけを表示する。何も書き出さない |
-| `watch` | ファイルが変わるたびにビルドし直し、出力を `http://127.0.0.1:8000/` で配信する |
+| `watch` | ファイルが変わるたびにビルドし直す。`--pdf`（既定）は PDF を OS の既定のビューワーで開き、`--html` は HTML を配信してブラウザで開く |
 | `new` | 新しいデッキのファイルを書き出す。`--theme` でテーマを指定できる。既存のファイルは上書きしない |
 
 | オプション | 内容 |
@@ -42,9 +42,9 @@ koma new <deck.md> [--theme NAME]
 | `--pdf` `--html` `--svg` `--png` `--json` | 出力形式。複数指定できる |
 | `--handout` | PDF・SVG・PNG を 1 スライド 1 ページ（最後のステップの状態）にする |
 | `--force` | エラーがあっても書き出す |
-| `--port N` | `watch` の配信ポート。既定は 8000（使用中なら次の空きポート） |
+| `--port N` | `watch --html` のポート。既定は 8000（使用中なら次の空きポート） |
 
-`watch` の出力形式は既定で HTML だけです。監視するのはデッキ、デッキが読み込んだ画像、デッキの隣の `fonts/` です。ブラウザで開いた HTML はビルドが成功するたびに今のスライドとステップのまま再読み込みされ、エラーがあるときは診断が画面の下に表示されます。
+`watch` が監視するのは、デッキ、デッキが読み込んだ画像、デッキの隣の `fonts/` です。PDF は保存のたびに上書きされるので、ファイルの変更を検知して読み直すビューワー（Skim、Zathura、Okular、Evince、VS Code など）で開いておくと表示が追従します。`--html` では、ブラウザで開いた HTML がビルドの成功のたびに今のスライドとステップのまま再読み込みされ、エラーがあるときは診断が画面の下に表示されます。
 
 出力ファイル名はデッキのファイル名から決まります（`talk.md` → `talk.pdf`、`talk.html`、`talk.layout.json`、`svg/talk-01-0.svg`、`png/talk-01-0.png`）。SVG・PNG のファイル名の末尾はスライド番号とステップ番号です。
 

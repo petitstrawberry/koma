@@ -24,10 +24,10 @@ Nix があれば、インストールせずに試せます。
 
 ```sh
 nix run github:petitstrawberry/koma -- new talk.md
-nix run github:petitstrawberry/koma -- watch talk.md
+nix run github:petitstrawberry/koma -- watch talk.md --html
 ```
 
-ブラウザで http://127.0.0.1:8000/ を開き、`talk.md` を編集して保存すると表示が変わります。
+ブラウザが開きます。`talk.md` を編集して保存すると表示が変わります。
 
 ## インストール
 
@@ -43,7 +43,8 @@ Nix の場合は、この flake の `packages.default` を普段の方法（`nix
 
 ```sh
 koma new talk.md            # 新しいデッキを作る（--theme github などでテーマを指定）
-koma watch talk.md          # 保存するたびにビルドし、http://127.0.0.1:8000/ で表示
+koma watch talk.md --pdf    # PDF をビューワーで開き、保存するたびに作り直す
+koma watch talk.md --html   # ブラウザで開き、保存するたびに更新する
 ```
 
 `koma new` が書き出すファイルです。

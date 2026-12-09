@@ -42,13 +42,15 @@ const FORMATS: &[&str] = &["pdf", "html", "svg", "png", "json"];
 
 fn usage() -> ExitCode {
     eprintln!(
-        "usage: koma <build|check|watch> <deck.md> [-o DIR] [--pdf] [--html] [--svg] [--png] [--json] [--handout] [--force] [--port N]\n\
+        "usage: koma <build|check|watch> <deck.md> [-o DIR] [--pdf] [--html] [--svg] [--png] [--json] [--handout] [--force]\n\
+       koma watch <deck.md> [--pdf] [--html] [--port N]\n\
        koma new <deck.md> [--theme NAME]\n\n\
          new     write a new deck to start from\n\
          build   compile the deck (default outputs: pdf, html, json)\n\
          check   report diagnostics only\n\
-         watch   rebuild on every change and serve the HTML, which reloads itself\n\
-                 (default output: html; port 8000, or the next free one)\n\n\
+         watch   rebuild on every change and open the result (default: --pdf)\n\
+                 --pdf   open the PDF in the system viewer\n\
+                 --html  serve the HTML and open it in the browser; it reloads itself\n\n\
          --handout  one page per slide (its final step) in PDF/SVG/PNG\n\
          --force    write outputs even when there are errors"
     );
@@ -75,7 +77,7 @@ fn parse_args() -> Option<Args> {
         return None;
     }
     if a.formats.is_empty() {
-        a.formats = if a.cmd == "watch" { vec!["html".into()] } else { vec!["pdf".into(), "html".into(), "json".into()] };
+        a.formats = if a.cmd == "watch" { vec!["pdf".into()] } else { vec!["pdf".into(), "html".into(), "json".into()] };
     }
     Some(a)
 }
@@ -325,7 +327,7 @@ mod tests {
         for th in theme::THEMES {
             let input = dir.join(format!("talk-{th}.md"));
             let _ = std::fs::remove_file(&input);
-            let a = Args { cmd: "new".into(), input: input.clone(), out: None, formats: vec![], handout: false, force: false, port: 0, theme: Some(th.to_string()) };
+            let a = Args { cmd: "new".into(), input: input.clone(), out: None, formats: vec![], handout: false, force: false, port: 0, theme: Some(th.to_string()), };
             assert_eq!(new_deck(&a), ExitCode::SUCCESS);
             assert_eq!(new_deck(&a), ExitCode::from(1), "must not overwrite");
             let c = Args { cmd: "check".into(), ..a };
