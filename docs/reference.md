@@ -606,7 +606,7 @@ file = "vendor/chart.wasm"   # 名前で見つからないときだけ
 Rust なら `wit-bindgen` で書きます。
 
 - WASI を使わないなら：`wasm32-unknown-unknown` 向けにビルドし、`wasm-tools component new` で component にします（[`examples/plugins/build.sh`](../examples/plugins/build.sh)）。Nix の開発環境で作れます
-- `std::fs` などを使うなら：`wasm32-wasip2` 向けにビルドすると、そのまま component になります（[`tests/plugins/build.sh`](../tests/plugins/build.sh)）。nixpkgs の Rust にはこのターゲットがないので、rustup などで入れます
+- `std::fs` などを使うなら：`wasm32-wasip2` 向けにビルドすると、そのまま component になります（[`tests/plugins/build.sh`](../tests/plugins/build.sh)）。nixpkgs の Rust にはこのターゲットがないので、rustup などでインストールします
 
 ほかの言語でも、WASI 0.2 の component を作れて `koma-plugin.wit` を実装できれば動くはずですが、試したのは Rust だけです。
 

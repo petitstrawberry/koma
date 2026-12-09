@@ -76,6 +76,26 @@ pub struct Frame {
     pub svg: String,
 }
 
+/// One slide of the deck, for an outline or a preview that follows the text.
+#[derive(Clone, Debug)]
+pub struct SlideInfo {
+    /// From 1.
+    pub number: usize,
+    pub title: Option<String>,
+    pub layout: String,
+    /// Steps after the first; the slide has `steps + 1` frames.
+    pub steps: u32,
+    pub notes: String,
+    /// Byte range in the deck's text.
+    pub span: std::ops::Range<usize>,
+    /// Its first and last line, from 1.
+    pub lines: (usize, usize),
+    /// Its first page in the PDF these options make, from 0.
+    pub first_page: usize,
+    /// How many pages it takes there (1 with `handout`).
+    pub pages: usize,
+}
+
 /// A diagnostic, placed in the deck when it has a place.
 #[derive(Clone, Debug)]
 pub struct Diagnostic {
@@ -97,6 +117,10 @@ pub struct Output {
     pub json: Option<String>,
     pub slides: usize,
     pub frames: usize,
+    /// The slides in order; empty when nothing was laid out.
+    pub outline: Vec<SlideInfo>,
+    /// The canvas, in points.
+    pub size: (f32, f32),
     pub errors: usize,
     pub warnings: usize,
     /// True when errors kept the outputs from being produced.
@@ -114,7 +138,7 @@ pub struct Output {
 impl Output {
     fn failed(message: String, inputs: Vec<PathBuf>, src: Option<SourceFile>, mut diags: Diags) -> Output {
         diags.error(None, message);
-        Output { pdf: None, html: None, svg: Vec::new(), json: None, slides: 0, frames: 0, errors: diags.count(Severity::Error), warnings: diags.count(Severity::Warning), blocked: true, ran: false, inputs, src, diags }
+        Output { pdf: None, html: None, svg: Vec::new(), json: None, slides: 0, frames: 0, outline: Vec::new(), size: (0.0, 0.0), errors: diags.count(Severity::Error), warnings: diags.count(Severity::Warning), blocked: true, ran: false, inputs, src, diags }
     }
 
     pub fn diagnostics(&self) -> Vec<Diagnostic> {
@@ -314,6 +338,28 @@ impl Session {
             }
         }
         let frames = ldeck.slides.iter().map(|s| s.steps as usize + 1).sum();
+        let mut page = 0;
+        let outline = ldeck
+            .slides
+            .iter()
+            .map(|s| {
+                let pages = if opts.handout { 1 } else { s.steps as usize + 1 };
+                let last = s.span.end.max(s.span.start + 1) - 1;
+                let info = SlideInfo {
+                    number: s.number,
+                    title: s.title.clone(),
+                    layout: s.layout.clone(),
+                    steps: s.steps,
+                    notes: s.notes.clone(),
+                    span: s.span.start..s.span.end,
+                    lines: (src.line_of(s.span.start) + 1, src.line_of(last.min(src.text.len().saturating_sub(1))) + 1),
+                    first_page: page,
+                    pages,
+                };
+                page += pages;
+                info
+            })
+            .collect();
         Output {
             pdf,
             html,
@@ -321,6 +367,8 @@ impl Session {
             json,
             slides: ldeck.slides.len(),
             frames,
+            outline,
+            size: (ldeck.size.w, ldeck.size.h),
             errors: diags.count(Severity::Error),
             warnings: diags.count(Severity::Warning),
             blocked: blocked && !opts.formats.is_empty(),
@@ -407,6 +455,10 @@ mod tests {
         assert_eq!(s.plugin_compiles(), 1, "the second build reuses the compiled plugin");
         assert!(Arc::ptr_eq(&fonts, &s.fonts.as_ref().unwrap().fonts), "and the fonts");
         assert_eq!(first.report(false), again.report(false), "the same report, notes included");
+        assert_eq!(again.outline.len(), 1);
+        let o = &again.outline[0];
+        assert_eq!((o.number, o.title.as_deref(), o.first_page, o.pages), (1, Some("a"), 0, 1), "{o:?}");
+        assert_eq!(o.lines, (4, 10), "from after the front matter to the end: {o:?}");
         assert!(again.report(false).contains("plugins: qr"), "{}", again.report(false));
         assert!(again.inputs.iter().any(|p| p.ends_with("plugins/qr.wasm")));
 
