@@ -12,6 +12,59 @@ accent: #c8102e
 
 ---
 
+## ほかのツールとの違い
+
+| | koma | Marp | Slidev | Typst |
+|:--|:--|:--|:--|:--|
+| ビルドに必要なもの | **koma だけ** | Node.js | Node.js | Typst だけ |
+| PDF | **直接書き出す** | ブラウザで印刷 | Chromium で印刷 | 直接書き出す |
+| 発表 | **HTML 1 ファイル** | HTML | Node.js のサーバー | PDF |
+| ソース | **Markdown** | Markdown と CSS | Markdown と Vue | Typst の言語 |
+| 数式 | **koma が組む** | MathJax・KaTeX | KaTeX | Typst の記法 |
+| はみ出し | **位置つきで報告** | 報告しない | 報告しない | 次のページへ |
+{.wide size=0.92}
+
+---
+
+## ビルドと発表
+
+::: canvas {h=230}
+:: box {#src x=0 y=70 w=200} deck.md
+:: box {#koma x="#src.right + 80" y=70 w=200 .accent} koma
+:: box {#pdf x="#koma.right + 80" y=0 w=230 .muted} deck.pdf
+:: box {#html x="#koma.right + 80" y="#pdf.bottom + 16" w=230 .muted} deck.html
+:: box {#png x="#koma.right + 80" y="#html.bottom + 16" w=230 .muted} PNG / SVG
+:: arrow {from=#src.right to=#koma.left}
+:: arrow {from=#koma.right to=#pdf.left .muted}
+:: arrow {from=#koma.right to=#html.left .muted}
+:: arrow {from=#koma.right to=#png.left .muted}
+:::
+
+- 実行ファイル 1 つで、Node.js も Chromium も使いません
+- HTML は外部ファイルを読まない 1 ファイル。サーバーなしでブラウザで開けば発表できます
+- 書いている間は `koma watch deck.md`。保存するたびにブラウザの表示が更新されます
+
+---
+
+## はみ出しと重なりの検査
+
+```text {size=0.85}
+error: slide 3: content is 84px taller than the space available; it overflows from here
+  --> talk.md:31:1
+   |
+31 | - 最後の項目
+   | ^^^^^^^^^^^^
+
+warning: slide 5: `#b` overlaps `#a` by 50×39px
+  --> talk.md:52:1
+   |
+52 | :: box {#b x=250 y=20 w=300} 出力
+```
+
+ほかに構文・数式の誤り、未知の属性、小さすぎる文字、コントラスト不足なども報告します。
+
+---
+
 ## Markdown の基本
 
 ::: columns
@@ -255,23 +308,6 @@ UAX #14[^uax14] に従う
 - 中には通常のブロックをそのまま書けます
 - 文字サイズと間隔が同じ比率で縮みます
 :::
-
----
-
-## 診断
-
-```text
-error: math: unknown command `\fracc`
-  --> talk.md:12:9
-   |
-12 | 速度は $\fracc{d}{t}$ で求まる
-   |         ^^^^^^
-
-warning: slide 4: 14px text is hard to read when projected
-  = hint: keep text at 16px or more on a 1280px-wide slide
-```
-
-検査項目：構文、はみ出し、未知の属性、存在しない id、文字サイズ、コントラスト。
 
 ---
 
