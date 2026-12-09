@@ -35,6 +35,8 @@ pub enum Role {
     DiagramNode,
     Connector,
     Label,
+    /// A display formula.
+    Formula,
     Decoration,
     Group,
 }

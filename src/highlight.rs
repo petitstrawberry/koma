@@ -34,7 +34,7 @@ pub fn runs(lang: Option<&str>, line: &str, size: f32, fg: Color) -> Vec<Run> {
                 return;
             }
         }
-        out.push(Run { text: text.to_string(), style });
+        out.push(Run::new(text, style));
     };
     if line.is_empty() {
         push(&mut out, " ", fg, false);

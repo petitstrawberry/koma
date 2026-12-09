@@ -178,6 +178,7 @@ fn map_role(n: &LNode) -> Map {
         Role::Quote => Map::Group(Tag::BlockQuote.into()),
         Role::Callout => Map::Group(Tag::Note.into()),
         Role::Figure | Role::Diagram => Map::Group(Tag::Figure(Some(alt_text(n))).into()),
+        Role::Formula => Map::Group(Tag::Formula(Some(alt_text(n))).into()),
         Role::Decoration => Map::Artifact,
         _ => Map::Transparent,
     }

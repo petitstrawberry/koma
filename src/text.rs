@@ -14,6 +14,8 @@ pub enum FontId {
     SansBold = 1,
     Mono = 2,
     MonoBold = 3,
+    /// A font with an OpenType MATH table.
+    Math = 4,
 }
 
 pub struct FontEntry {
@@ -47,6 +49,8 @@ const DEFAULT_SANS: &[&str] = &[
 ];
 /// Monospaced faces that also have Japanese glyphs (code comments are often Japanese).
 /// Then Latin-only ones; their missing Japanese glyphs come from the text font.
+/// Fonts with an OpenType MATH table; Computer Modern first, so formulas look as in LaTeX.
+const DEFAULT_MATH: &[&str] = &["NewComputerModern Math", "Latin Modern Math", "STIX Two Math", "Libertinus Math", "Cambria Math", "Noto Sans Math"];
 const DEFAULT_MONO: &[&str] = &["Noto Sans Mono CJK JP", "Source Han Code JP", "HackGen", "PlemolJP", "UDEV Gothic", "Osaka-Mono", "MS Gothic", "Noto Sans Mono"];
 
 /// What the deck asks for. Families are tried in order; a file given
@@ -55,6 +59,7 @@ const DEFAULT_MONO: &[&str] = &["Noto Sans Mono CJK JP", "Source Han Code JP", "
 pub struct FontRequest {
     pub sans: Vec<String>,
     pub mono: Vec<String>,
+    pub math: Vec<String>,
     pub regular_file: Option<PathBuf>,
     pub bold_file: Option<PathBuf>,
     /// Searched before the system fonts, in this order.
@@ -176,6 +181,31 @@ impl Fonts {
             }
         }
 
+        let has_math = |data: &[u8], index: u32| rustybuzz::ttf_parser::Face::parse(data, index).map_or(false, |f| f.tables().math.is_some());
+        let math_list = if req.math.is_empty() { owned(DEFAULT_MATH) } else { req.math.clone() };
+        let mut math = None;
+        for fam in &math_list {
+            if let Some(id) = query(std::slice::from_ref(fam), 400) {
+                let m = from_db("math", id, &mut read)?;
+                if has_math(m.1, m.2) {
+                    math = Some(m);
+                    break;
+                }
+                if !req.math.is_empty() {
+                    diags.warn(None, format!("`{fam}` has no OpenType MATH table, so it cannot set math"));
+                }
+            }
+        }
+        match math {
+            Some(m) => picked.push(m),
+            None => {
+                diags.warn(None, format!("no math font found ({}); formulas are set with `{}` and will look rough", math_list.join(", "), picked[0].3)).hint("install one, or name it with `font-math: ...`");
+                let r = &picked[0];
+                let m = ("math", r.1, r.2, r.3.clone(), r.4.clone());
+                picked.push(m);
+            }
+        }
+
         let mut list = Vec::new();
         let mut resolved = Vec::new();
         for (role, data, index, family, file) in picked {
@@ -192,7 +222,18 @@ impl Fonts {
             });
             resolved.push(Resolved { role, family, file, index });
         }
-        let summary: Vec<String> = resolved.iter().step_by(2).map(|r| format!("{} = {} ({}#{})", if r.role == "regular" { "text" } else { "code" }, r.family, r.file, r.index)).collect();
+        let summary: Vec<String> = resolved
+            .iter()
+            .filter_map(|r| {
+                let label = match r.role {
+                    "regular" => "text",
+                    "mono" => "code",
+                    "math" => "math",
+                    _ => return None,
+                };
+                Some(format!("{label} = {} ({}#{})", r.family, r.file, r.index))
+            })
+            .collect();
         diags.note(None, format!("fonts: {}", summary.join("; ")));
         Ok(Fonts { list, resolved })
     }
@@ -260,8 +301,22 @@ pub struct Style {
 
 #[derive(Clone, Debug)]
 pub struct Run {
+    /// The text; for math, the LaTeX source.
     pub text: String,
     pub style: Style,
+    pub math: Option<MathRun>,
+}
+
+impl Run {
+    pub fn new(text: impl Into<String>, style: Style) -> Run {
+        Run { text: text.into(), style, math: None }
+    }
+}
+
+/// A run that is a formula: it is set as one unbreakable box.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MathRun {
+    pub display: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -318,6 +373,8 @@ struct G {
     /// opening bracket) and after it (a full-width closing bracket, 、。).
     lead: f32,
     trail: f32,
+    /// Index into `Shaped::maths` when this "glyph" is a whole formula.
+    math: Option<usize>,
 }
 
 /// Japanese punctuation whose full-width glyph is half ink, half blank.
@@ -341,6 +398,7 @@ struct Shaped {
     glyphs: Vec<G>,
     text: String,
     missing: Vec<char>,
+    maths: Vec<std::sync::Arc<crate::math::MathBox>>,
 }
 
 /// Fonts to try, in order, for characters the given font has no glyph for.
@@ -351,6 +409,7 @@ fn fallbacks(id: FontId) -> &'static [FontId] {
         FontId::SansBold => &[FontId::SansBold, FontId::Sans],
         FontId::Mono => &[FontId::Mono, FontId::Sans],
         FontId::MonoBold => &[FontId::MonoBold, FontId::SansBold, FontId::Sans],
+        FontId::Math => &[FontId::Math, FontId::Sans],
     }
 }
 
@@ -378,8 +437,34 @@ fn shape(fonts: &Fonts, para: &Para) -> Shaped {
     let mut text = String::new();
     let mut glyphs = Vec::new();
     let mut missing = Vec::new();
+    let mut maths = Vec::new();
     for (ri, run) in para.runs.iter().enumerate() {
         if run.text.is_empty() {
+            continue;
+        }
+        if let Some(m) = run.math {
+            let b = crate::math::layout(fonts, &run.text, run.style.size, m.display);
+            // One unbreakable object; a formula that starts with a script
+            // (`$^2$`, `$_{[1]}$`) also stays on the line of what it follows.
+            let ph = if run.text.trim_start().starts_with(['^', '_', '\'']) { "\u{2060}\u{E000}" } else { "\u{E000}" };
+            let base = text.len();
+            text.push_str(ph);
+            glyphs.push(G {
+                id: 0,
+                adv: b.w,
+                dx: 0.0,
+                dy: 0.0,
+                cluster: base,
+                cluster_end: text.len(),
+                run: ri,
+                font: FontId::Math,
+                space: false,
+                punct: None,
+                lead: 0.0,
+                trail: 0.0,
+                math: Some(maths.len()),
+            });
+            maths.push(b);
             continue;
         }
         let run_base = text.len();
@@ -419,6 +504,7 @@ fn shape(fonts: &Fonts, para: &Para) -> Shaped {
                 punct,
                 lead: if punct == Some(Punct::Open) { half } else { 0.0 },
                 trail: if matches!(punct, Some(Punct::Close | Punct::Stop)) { half } else { 0.0 },
+                math: None,
             });
         }
         }
@@ -438,7 +524,7 @@ fn shape(fonts: &Fonts, para: &Para) -> Shaped {
             g.trail = 0.0;
         }
     }
-    Shaped { glyphs, text, missing }
+    Shaped { glyphs, text, missing, maths }
 }
 
 type Lines = Vec<(Vec<usize>, f32)>;
@@ -579,9 +665,18 @@ pub fn layout_para(fonts: &Fonts, para: &Para, max_w: f32) -> ParaLayout {
         let size = idx.iter().map(|&i| para.runs[g[i].run].style.size).fold(0.0, f32::max);
         let size = if size == 0.0 { base_size } else { size };
         let f = fonts.get(FontId::Sans);
-        let h = size * para.line_height;
+        let mut h = size * para.line_height;
         let content = (f.ascent + f.descent) * size;
-        let baseline = y + (h - content) / 2.0 + f.ascent * size;
+        let mut above = (h - content) / 2.0 + f.ascent * size;
+        // A tall formula opens the line up so it does not touch its neighbours.
+        let (mh, md) = idx.iter().filter_map(|&i| g[i].math).fold((0.0f32, 0.0f32), |(a, b), k| (a.max(sh.maths[k].h), b.max(sh.maths[k].d)));
+        if mh > 0.0 || md > 0.0 {
+            let pad = size * 0.12;
+            let below = (h - above).max(md + pad);
+            above = above.max(mh + pad);
+            h = above + below;
+        }
+        let baseline = y + above;
         natural = natural.max(w);
         if !para.wrap {
             overflow = overflow.max(w - max_w);
@@ -641,6 +736,32 @@ pub fn paint(fonts: &Fonts, para: &Para, r: Rect) -> (Vec<Prim>, ParaLayout) {
         while k < line.glyphs.len() {
             let ri = g[line.glyphs[k]].run;
             let style = &para.runs[ri].style;
+            if let Some(mi) = g[line.glyphs[k]].math {
+                let y0 = r.y + line.baseline;
+                for it in &sh.maths[mi].items {
+                    match it {
+                        crate::math::Item::Glyph { font, id, x, y, size, text, color } => runs.push(Prim::Glyphs(GlyphRun {
+                            font: *font as usize,
+                            size: *size,
+                            color: color.unwrap_or(style.color),
+                            x: pen + x,
+                            y: y0 - y,
+                            glyphs: vec![PGlyph { id: *id, pen: 0.0, adv: 0.0, dx: 0.0, dy: 0.0, range: 0..text.len() }],
+                            text: text.clone(),
+                            math: true,
+                        })),
+                        crate::math::Item::Rule { x, y, w, h, color } => deco.push(Prim::Rect {
+                            r: Rect::new(pen + x, y0 - y - h, *w, *h),
+                            fill: Some(color.unwrap_or(style.color)),
+                            stroke: None,
+                            radius: 0.0,
+                        }),
+                    }
+                }
+                pen += g[line.glyphs[k]].adv;
+                k += 1;
+                continue;
+            }
             let start_pen = pen;
             let mut pg = Vec::new();
             let mut j = k;
@@ -691,6 +812,7 @@ pub fn paint(fonts: &Fonts, para: &Para, r: Rect) -> (Vec<Prim>, ParaLayout) {
                         .map(|(gl, p)| PGlyph { id: gl.id, pen: *p - x0, adv: gl.adv, dx: gl.dx, dy: gl.dy, range: (gl.cluster - s0)..(gl.cluster_end - s0) })
                         .collect(),
                     text: sh.text[s0..s1].to_string(),
+                    math: false,
                 }));
                 a = b;
             }
