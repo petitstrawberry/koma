@@ -13,6 +13,7 @@ mod out_json;
 mod out_pdf;
 mod out_svg;
 mod parse;
+mod plugin;
 mod project;
 mod sem;
 mod source;
@@ -290,12 +291,17 @@ fn compile(args: &Args, live: bool) -> Outcome {
     let size = tokens.canvas;
     let title = if tokens.title.is_empty() { args.input.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default() } else { tokens.title.clone() };
     let mut builder = theme::Builder::new(tokens, &mut diags, base_dir, fonts.svg_fontdb());
+    builder.plugins = plugin::Plugins::new(project.plugins.clone(), project.plugin_dirs.clone());
     let mut built = Vec::new();
     for (i, s) in deck.slides.iter().enumerate() {
         built.push((builder.build_slide(s, i + 1), s));
     }
     inputs.extend(builder.image_paths());
+    let used = builder.plugins.used();
     drop(builder);
+    if !used.is_empty() {
+        diags.note(None, format!("plugins: {}", used.iter().map(|(n, p)| format!("{n} ({})", p.display())).collect::<Vec<_>>().join(", ")));
+    }
     let mut slides = Vec::new();
     for (i, (b, s)) in built.into_iter().enumerate() {
         let mut eng = layout::Engine::new(&fonts, &mut diags, i + 1);
@@ -438,6 +444,37 @@ mod tests {
         let j: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(root.join("out/index.layout.json")).unwrap()).unwrap();
         assert_eq!(j["canvas"]["w"].as_f64(), Some(960.0), "the deck's aspect wins");
         assert!(!j["slides"][0]["tree"].to_string().contains("\"text\":\"1\""), "koma.toml's paginate = false applies");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Components from the example plugins: found through koma.toml, run, and
+    /// laid out; their files are watched, and a misspelt one is reported.
+    #[cfg(feature = "plugins")]
+    #[test]
+    fn plugins_draw_components() {
+        let root = std::env::temp_dir().join(format!("koma-plugins-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let plugins = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/plugins");
+        std::fs::write(root.join("koma.toml"), format!("[paths]\nplugins = [{:?}]\n", plugins.display().to_string())).unwrap();
+        std::fs::write(root.join("sales.csv"), "city,sales\nTokyo,120\nOsaka,80\n").unwrap();
+        let input = root.join("deck.md");
+        let deck = "---\nkoma: 1\n---\n\n## a\n\n::: qr {data=\"https://example.com\" #code .step}\n:::\n\n---\n\n## b\n\n::: chart.bar\n| k | v |\n|--|--|\n| one | 3 |\n| two | 1 |\n\nCaption here\n:::\n\n::: chart.bar {data=sales.csv}\n:::\n";
+        std::fs::write(&input, deck).unwrap();
+        let a = Args { cmd: "build".into(), input: input.clone(), out: Some(root.join("out")), formats: vec!["json".into()], handout: false, force: false, port: 0, theme: None };
+        let o = compile(&a, false);
+        assert!(o.log.contains("0 error(s), 0 warning(s)"), "{}", o.log);
+        assert!(o.log.contains("plugins: chart ("), "{}", o.log);
+        for f in ["chart.wasm", "qr.wasm", "sales.csv", "koma.toml"] {
+            assert!(o.inputs.iter().any(|p| p.ends_with(f)), "{f} is watched");
+        }
+        let j = std::fs::read_to_string(root.join("out/deck.layout.json")).unwrap();
+        for s in ["Caption here", "Tokyo", "one", "\"code\""] {
+            assert!(j.contains(s), "{s} in the layout");
+        }
+        std::fs::write(&input, "---\nkoma: 1\n---\n\n::: chrat.bar\n:::\n").unwrap();
+        let o = compile(&a, false);
+        assert!(o.log.contains("there is no component `chrat.bar`") && o.log.contains("did you mean `chart`"), "{}", o.log);
+        assert!(o.inputs.iter().any(|p| p.ends_with("koma.toml")));
         let _ = std::fs::remove_dir_all(&root);
     }
 

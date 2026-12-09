@@ -17,6 +17,7 @@ Markdown で書いたスライドを PDF・HTML・PNG などに出力します�
 - コードの行強調、段階表示（ステップ）、図（canvas）、callout、段組み、画像の回り込み、日本語の行分割・約物の詰め・和欧間のアキ
 - テーマは `default`・`plain`・`paper`・`dark`・`github`・`lab` の 6 つ（`theme: github` のように指定）。TOML のファイルで自分のテーマも作れます
 - `koma.toml` で、ディレクトリ以下のデッキに共通のテーマや設定を指定できます
+- WASM のプラグインで部品を足せます（`::: qr`、`::: chart.bar` など）
 - フォントを内蔵しているので、どの環境でも同じ見た目になります
 
 ## 試す
@@ -32,7 +33,7 @@ nix run github:petitstrawberry/koma -- watch talk.md --html
 
 ## インストール
 
-Cargo の場合（Rust 1.85 以降）:
+Cargo の場合（Rust 1.97 以降）:
 
 ```sh
 cargo install --git https://github.com/petitstrawberry/koma
@@ -100,7 +101,8 @@ Markdown → Semantic IR (sem.rs) → view tree (view.rs) → Layout IR (lir.rs)
 | `parse.rs` | Markdown の解析、ステップと参照番号の割り当て |
 | `theme.rs` | レイアウトとコンポーネント |
 | `theme_file.rs` / `themes/` | テーマファイル（TOML）の読み込みと、組み込みのテーマ |
-| `project.rs` | `koma.toml` の探索と、テーマを名前で探す場所 |
+| `project.rs` | `koma.toml` の探索と、テーマ・プラグインを名前で探す場所 |
+| `plugin.rs` / `wit/` | WASM のプラグインの読み込みと実行。インターフェースは `wit/koma-plugin.wit` |
 | `text.rs` | フォント、シェーピング、行分割 |
 | `math/` | 数式の解析と組版 |
 | `layout.rs` | 大きさと位置の決定 |
@@ -113,7 +115,7 @@ Markdown → Semantic IR (sem.rs) → view tree (view.rs) → Layout IR (lir.rs)
 
 ## 未対応
 
-WASM コンポーネント、数式番号と `\tag`、長いインライン数式の途中での改行、PPTX、両端揃え、ぶら下げ組み。
+数式番号と `\tag`、長いインライン数式の途中での改行、PPTX、両端揃え、ぶら下げ組み。
 
 ## ライセンス
 

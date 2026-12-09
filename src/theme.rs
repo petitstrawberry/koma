@@ -303,6 +303,10 @@ pub struct Builder<'a> {
     on_accent: bool,
     /// Leading blocks of the slide already drawn outside its layout (the header band).
     skip: usize,
+    /// Components written in WASM, and where to find them.
+    pub plugins: crate::plugin::Plugins,
+    /// Data files plugins were given (for `koma watch`).
+    plugin_files: Vec<PathBuf>,
 }
 
 pub struct BuiltSlide {
@@ -315,7 +319,7 @@ pub struct BuiltSlide {
 impl<'a> Builder<'a> {
     pub fn new(t: Tokens, diags: &'a mut Diags, base_dir: PathBuf, fontdb: Arc<usvg::fontdb::Database>) -> Builder<'a> {
         let fg = t.fg;
-        Builder { t, diags, base_dir, fontdb, images: Default::default(), fg, scale: 1.0, collect_ids: true, ids: HashSet::new(), slide_no: 0, on_accent: false, skip: 0 }
+        Builder { t, diags, base_dir, fontdb, images: Default::default(), fg, scale: 1.0, collect_ids: true, ids: HashSet::new(), slide_no: 0, on_accent: false, skip: 0, plugins: crate::plugin::Plugins::new(Vec::new(), Vec::new()), plugin_files: Vec::new() }
     }
 
     pub fn build_slide(&mut self, s: &Slide, number: usize) -> BuiltSlide {
@@ -728,6 +732,9 @@ impl<'a> Builder<'a> {
             BlockKind::Container { name, name_span, children } => {
                 match COMPONENTS.iter().find(|c| c.name == name) {
                     Some(c) => {
+                        if let Some(p) = self.plugins.file(name) {
+                            self.diags.error(*name_span, format!("{} has the name of the built-in component `{name}`", p.display())).hint("rename the plugin");
+                        }
                         check_attrs(self.diags, &b.attrs, b.span, &format!("`{name}`"), c.flags, c.keys);
                         let n = (c.build)(self, b, children);
                         let key = self.register_id(&b.attrs, b.span);
@@ -738,10 +745,27 @@ impl<'a> Builder<'a> {
                             "left" | "right" => self.diags.error(*name_span, format!("`::: {name}` is a slot of the `two-col` layout")).hint("start the slide with `--- two-col`"),
                             "col" => self.diags.error(*name_span, "`::: col` belongs inside `::: columns`"),
                             "notes" => self.diags.error(*name_span, "`::: notes` must be at the top level of a slide"),
-                            _ => {
-                                let names: Vec<&str> = COMPONENTS.iter().map(|c| c.name).collect();
-                                self.diags.error(*name_span, format!("there is no component `{name}`")).hint(hint_for(name, &names))
-                            }
+                            _ => match self.plugins.lookup(name) {
+                                crate::plugin::Lookup::Found(info) => {
+                                    let n = self.c_plugin(name, *name_span, &info, b, children)?;
+                                    let key = self.register_id(&b.attrs, b.span);
+                                    return Some(n.span(b.span).key(key).op(appear(b.step)));
+                                }
+                                crate::plugin::Lookup::Broken(msg) => self.diags.error(*name_span, msg),
+                                crate::plugin::Lookup::Missing => {
+                                    let found = self.plugins.available();
+                                    let mut names: Vec<&str> = COMPONENTS.iter().map(|c| c.name).collect();
+                                    for (n, _) in &found {
+                                        if !names.contains(&n.as_str()) {
+                                            names.push(n);
+                                        }
+                                    }
+                                    let (plugin, _) = crate::plugin::Plugins::split(name);
+                                    let dirs = self.plugins.dirs.iter().map(|d| d.display().to_string()).collect::<Vec<_>>().join(", ");
+                                    let looked = if dirs.is_empty() { String::new() } else { format!("; looked for `{plugin}.wasm` in {dirs}") };
+                                    self.diags.error(*name_span, format!("there is no component `{name}`")).hint(format!("{}{looked}", hint_for(plugin, &names)))
+                                }
+                            },
                         };
                         let _ = d;
                         return None;
@@ -847,9 +871,13 @@ impl<'a> Builder<'a> {
         n.span(b.span).key(key).op(appear(b.step))
     }
 
-    /// Files the deck read while building (for `koma watch`).
+    /// Files the deck read while building (for `koma watch`): images, plugins
+    /// and the data files they were given.
     pub fn image_paths(&self) -> Vec<PathBuf> {
-        self.images.keys().map(|p| self.base_dir.join(p)).collect()
+        let mut v: Vec<PathBuf> = self.images.keys().map(|p| self.base_dir.join(p)).collect();
+        v.extend(self.plugins.read.iter().cloned());
+        v.extend(self.plugin_files.iter().cloned());
+        v
     }
 
     fn load_image(&mut self, path: &str, span: Span) -> Option<Arc<ImageData>> {
@@ -1047,6 +1075,201 @@ impl<'a> Builder<'a> {
         let mut bar = Node::new(Role::Decoration, Kind::Shape { ellipse: false }).fill(color);
         bar.frame.w = Some(5.0);
         Node::hstack(Role::Callout, 0.0, Align::Stretch, vec![bar, inner]).fill(if self.t.callout_fill { color.mix(self.t.bg, if self.t.dark { 0.86 } else { 0.92 }) } else { self.t.bg })
+    }
+
+    #[cfg(not(feature = "plugins"))]
+    fn c_plugin(&mut self, _: &str, _: Span, _: &crate::plugin::Info, _: &Block, _: &[Block]) -> Option<Node> {
+        None
+    }
+
+    /// A component from a plugin: koma hands it the attributes, the blocks
+    /// inside and the theme, and builds the tree it answers with.
+    #[cfg(feature = "plugins")]
+    fn c_plugin(&mut self, name: &str, span: Span, info: &crate::plugin::Info, b: &Block, children: &[Block]) -> Option<Node> {
+        use crate::plugin::host as h;
+        let flags: Vec<&str> = info.flags.iter().map(String::as_str).collect();
+        let keys: Vec<&str> = info.keys.iter().map(String::as_str).collect();
+        check_attrs(self.diags, &b.attrs, b.span, &format!("`{name}`"), &flags, &keys);
+        let mut files = Vec::new();
+        for key in &info.files {
+            let Some(v) = b.attrs.get(key) else { continue };
+            let full = self.base_dir.join(v);
+            if !self.plugin_files.contains(&full) {
+                self.plugin_files.push(full.clone());
+            }
+            match std::fs::read(&full) {
+                Ok(bytes) => files.push(h::File { key: key.clone(), path: v.to_string(), bytes }),
+                Err(e) => {
+                    self.diags.error(b.attrs.span.unwrap_or(span), format!("cannot read `{v}`: {e}"));
+                    return None;
+                }
+            }
+        }
+        let c = |c: Color| h::Rgb { r: c.r, g: c.g, b: c.b };
+        let t = &self.t;
+        let s = self.scale;
+        let theme = h::Theme {
+            fg: c(self.fg),
+            bg: c(if self.on_accent { t.accent } else { t.bg }),
+            muted: c(t.muted),
+            accent: c(t.accent),
+            code_bg: c(t.code_bg),
+            rule: c(t.rule),
+            callout: (c(t.callout[0]), c(t.callout[1]), c(t.callout[2])),
+            body: t.body * s,
+            small: t.small * s,
+            code: t.code * s,
+            h1: t.h1 * s,
+            h2: t.h2 * s,
+            h3: t.h3 * s,
+            gap: t.gap,
+            dark: t.dark,
+            slide_width: t.canvas.w,
+            slide_height: t.canvas.h,
+        };
+        let input = h::Input {
+            component: crate::plugin::Plugins::split(name).1.to_string(),
+            flags: b.attrs.flags.iter().filter(|f| *f != "step").cloned().collect(),
+            attrs: b.attrs.kv.iter().filter(|(k, _)| k != "step").map(|(k, v)| h::Attr { key: k.clone(), value: v.clone() }).collect(),
+            files,
+            blocks: children.iter().map(block_info).collect(),
+            theme,
+        };
+        let tree = match self.plugins.render(name, &input) {
+            Ok(t) => t,
+            Err(e) => {
+                self.diags.error(span, format!("`{name}`: {e}"));
+                return None;
+            }
+        };
+        for w in &tree.warnings {
+            self.diags.warn(span, format!("`{name}`: {w}"));
+        }
+        if let Err(e) = crate::plugin::check_tree(&tree) {
+            self.diags.error(span, format!("`{name}`: {e}"));
+            return None;
+        }
+        let mut placed = vec![false; children.len()];
+        match self.plugin_node(&tree, tree.root as usize, children, &mut placed) {
+            Ok(n) => Some(n),
+            Err(e) => {
+                self.diags.error(span, format!("`{name}`: {e}"));
+                None
+            }
+        }
+    }
+
+    #[cfg(feature = "plugins")]
+    fn plugin_node(&mut self, tree: &crate::plugin::host::Tree, i: usize, children: &[Block], placed: &mut [bool]) -> Result<Node, String> {
+        use crate::plugin::host as h;
+        let n = &tree.nodes[i];
+        let size = |v: f32, what: &str| if v.is_finite() && v >= 0.0 { Ok(v) } else { Err(format!("node {i}: `{what}` is {v}; sizes are numbers from 0 up")) };
+        let rgb = |c: h::Rgb| Color { r: c.r, g: c.g, b: c.b };
+        let align = |a: h::Align| match a {
+            h::Align::Start => Align::Start,
+            h::Align::Center => Align::Center,
+            h::Align::End => Align::End,
+            h::Align::Stretch => Align::Stretch,
+        };
+        let mut node = match &n.content {
+            h::Content::Column(st) | h::Content::Row(st) => {
+                let axis = if matches!(n.content, h::Content::Column(_)) { Axis::V } else { Axis::H };
+                let mut kids = Vec::new();
+                for &k in &n.children {
+                    kids.push(self.plugin_node(tree, k as usize, children, placed)?);
+                }
+                let mut s = Node::new(Role::Group, Kind::Stack { axis, gap: size(st.gap, "gap")?, cross: align(st.align), main: Align::Start });
+                s.children = kids;
+                s
+            }
+            h::Content::Text(x) => {
+                let base = match x.size {
+                    h::TextSize::Body => self.t.body,
+                    h::TextSize::Small => self.t.small,
+                    h::TextSize::Code => self.t.code,
+                    h::TextSize::H1 => self.t.h1,
+                    h::TextSize::H2 => self.t.h2,
+                    h::TextSize::H3 => self.t.h3,
+                };
+                let k = size(x.scale, "scale")?;
+                let mut style = self.style(if x.bold { FontId::SansBold } else { FontId::Sans }, base * k);
+                if let Some(col) = x.color {
+                    style.color = rgb(col);
+                }
+                // The text is not in the deck's source; its own errors have no place there.
+                let mut local = Diags::default();
+                let inl = crate::parse::parse_inlines(&x.markdown, 0, &mut local);
+                if let Some(d) = local.list.iter().find(|d| d.severity == crate::source::Severity::Error) {
+                    return Err(format!("node {i}: {}", d.message));
+                }
+                let al = match x.align {
+                    h::TextAlign::Left => TextAlign::Left,
+                    h::TextAlign::Center => TextAlign::Center,
+                    h::TextAlign::Right => TextAlign::Right,
+                };
+                let runs = self.runs(&inl, &style);
+                Node::new(Role::Paragraph, Kind::Text(para(runs, al, self.t.line_height)))
+            }
+            h::Content::Rect => Node::new(Role::Decoration, Kind::Shape { ellipse: false }),
+            h::Content::Ellipse => Node::new(Role::Decoration, Kind::Shape { ellipse: true }),
+            h::Content::Svg(svg) => match self.plugin_svg(svg) {
+                Ok(img) => Node::new(Role::Figure, Kind::Image(img)),
+                Err(e) => return Err(format!("node {i}: {e}")),
+            },
+            h::Content::Blocks(ix) => {
+                let mut kids = Vec::new();
+                for &k in ix {
+                    let k = k as usize;
+                    if k >= children.len() {
+                        return Err(format!("node {i} places block {k}, but {} were written inside", children.len()));
+                    }
+                    if std::mem::replace(&mut placed[k], true) {
+                        return Err(format!("block {k} is placed twice"));
+                    }
+                    kids.extend(self.blocks(&children[k..k + 1]));
+                }
+                Node::vstack(Role::Group, self.t.gap, kids)
+            }
+        };
+        if let Some(w) = n.width {
+            node.frame.w = Some(size(w, "width")?);
+        }
+        if let Some(hh) = n.height {
+            node.frame.h = Some(size(hh, "height")?);
+        }
+        node.frame.grow = n.grow;
+        node.boxm.fill = n.fill.map(rgb);
+        if let Some(st) = n.stroke {
+            node.boxm.stroke = Some((rgb(st.color), size(st.width, "stroke width")?));
+        }
+        node.boxm.radius = size(n.radius, "radius")?;
+        let p = n.padding;
+        node.boxm.pad = Edges { top: size(p.top, "padding")?, right: size(p.right, "padding")?, bottom: size(p.bottom, "padding")?, left: size(p.left, "padding")? };
+        if matches!(n.content, h::Content::Svg(_)) {
+            // A stack stretches what it holds; a picture keeps its aspect, as a deck's own figures do.
+            let mut wrap = Node::new(Role::Group, Kind::Layer { h: Align::Start, v: Align::Start });
+            wrap.children = vec![node];
+            return Ok(wrap);
+        }
+        Ok(node)
+    }
+
+    /// An SVG from a plugin. Unlike a deck's own pictures it may not name
+    /// files: an `<image>` that refers to anything but inline data is dropped.
+    #[cfg(feature = "plugins")]
+    fn plugin_svg(&mut self, svg: &str) -> Result<Arc<ImageData>, String> {
+        let opt = usvg::Options {
+            resources_dir: None,
+            fontdb: self.fontdb.clone(),
+            font_family: self.fontdb.family_name(&usvg::fontdb::Family::SansSerif).to_string(),
+            languages: vec!["ja".into(), "en".into()],
+            image_href_resolver: usvg::ImageHrefResolver { resolve_data: usvg::ImageHrefResolver::default_data_resolver(), resolve_string: Box::new(|_, _| None) },
+            ..Default::default()
+        };
+        let tree = usvg::Tree::from_data(svg.as_bytes(), &opt).map_err(|e| format!("the SVG cannot be read: {e}"))?;
+        let sz = tree.size();
+        let px = (sz.width().round().max(1.0) as u32, sz.height().round().max(1.0) as u32);
+        Ok(Arc::new(ImageData { bytes: Arc::new(svg.as_bytes().to_vec()), format: ImageFormat::Svg, px, svg: Some(Arc::new(tree)) }))
     }
 
     fn c_fit(&mut self, _b: &Block, children: &[Block]) -> Node {
@@ -1364,6 +1587,27 @@ fn balanced(mut n: Node) -> Node {
 
 fn empty() -> Node {
     Node::vstack(Role::Group, 0.0, vec![])
+}
+
+/// A block written inside a plugin's component, as the plugin reads it.
+#[cfg(feature = "plugins")]
+fn block_info(b: &Block) -> crate::plugin::host::Block {
+    use crate::sem::plain_text;
+    let join = |v: Vec<String>| v.join("\n");
+    let (kind, name, text) = match &b.kind {
+        BlockKind::Heading { text, .. } => ("heading", None, plain_text(text)),
+        BlockKind::Paragraph(t) => ("paragraph", None, plain_text(t)),
+        BlockKind::List { items, .. } => ("list", None, join(items.iter().map(|i| plain_text(&i.content)).collect())),
+        BlockKind::Code { lang, lines, .. } => ("code", lang.clone(), lines.join("\n")),
+        BlockKind::Figure { path, .. } => ("figure", None, path.clone()),
+        BlockKind::Table { rows, .. } => ("table", None, join(rows.iter().map(|r| r.cells.iter().map(plain_text).collect::<Vec<_>>().join("\t")).collect())),
+        BlockKind::Quote(c) => ("quote", None, join(c.iter().map(|b| block_info(b).text).collect())),
+        BlockKind::Rule => ("rule", None, String::new()),
+        BlockKind::Math { tex } => ("formula", None, tex.clone()),
+        BlockKind::Container { name, children, .. } => ("component", Some(name.clone()), join(children.iter().map(|b| block_info(b).text).collect())),
+        BlockKind::Leaf { name, text, .. } => ("element", Some(name.clone()), plain_text(text)),
+    };
+    crate::plugin::host::Block { kind: kind.to_string(), name, text }
 }
 
 pub fn para(runs: Vec<Run>, align: TextAlign, line_height: f32) -> Para {

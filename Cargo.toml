@@ -3,13 +3,16 @@ name = "koma"
 version = "0.1.0"
 edition = "2024"
 license = "MIT OR Apache-2.0"
-rust-version = "1.85"
+rust-version = "1.97"
 
 [features]
-default = ["embed-fonts"]
+default = ["embed-fonts", "plugins"]
 # Bundle Noto Sans JP and Noto Sans Mono (OFL, ~10 MB) so a deck builds on a
 # machine with no suitable fonts installed. Installed fonts still win.
 embed-fonts = []
+# Components written in WASM (`::: qr` from qr.wasm), run with wasmtime.
+# Off, koma is about 14 MB smaller and a deck naming a plugin is an error.
+plugins = ["dep:wasmtime"]
 
 [dependencies]
 base64 = "0.23.1"
@@ -23,3 +26,4 @@ toml = { version = "1.2.3", default-features = false, features = ["parse", "serd
 unicode-linebreak = "0.1.5"
 unicode-width = "0.2.3"
 usvg = "0.47"
+wasmtime = { version = "51.0.1", optional = true, default-features = false, features = ["runtime", "cranelift", "component-model", "std"] }

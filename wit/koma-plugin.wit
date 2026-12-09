@@ -1,0 +1,149 @@
+/// The interface between koma and a plugin: a WASM component that adds
+/// components to the deck language (`::: qr`, `::: chart.bar`).
+///
+/// A plugin is a pure function. koma hands it what the deck wrote (attributes,
+/// the blocks inside, data files it named) and the theme; the plugin answers
+/// with a small tree of boxes, text and SVG, which koma lays out like any
+/// other component. It is given no access to files, the network or a clock.
+package koma:plugin@0.1.0;
+
+interface types {
+    record rgb { r: u8, g: u8, b: u8 }
+
+    /// The deck's theme at this place: inside `::: fit` the sizes are smaller.
+    record theme {
+        fg: rgb,
+        bg: rgb,
+        muted: rgb,
+        accent: rgb,
+        code-bg: rgb,
+        rule: rgb,
+        /// note, tip, warn
+        callout: tuple<rgb, rgb, rgb>,
+        /// Text sizes in px.
+        body: f32,
+        small: f32,
+        code: f32,
+        h1: f32,
+        h2: f32,
+        h3: f32,
+        /// Space between blocks, px.
+        gap: f32,
+        /// The background is dark.
+        dark: bool,
+        slide-width: f32,
+        slide-height: f32,
+    }
+
+    record attr { key: string, value: string }
+
+    /// A data file named by an attribute the component declares in `files`.
+    /// koma reads it, relative to the deck, and watches it for changes.
+    record file { key: string, path: string, bytes: list<u8> }
+
+    /// One block written inside the component, for the plugin to read.
+    record block {
+        /// heading, paragraph, list, code, figure, table, quote, rule,
+        /// formula or component
+        kind: string,
+        /// A code block's language, a component's name.
+        name: option<string>,
+        /// The block as plain text: a list has one item per line, a table one
+        /// row per line with cells split by tabs, a code block its code.
+        text: string,
+    }
+
+    record input {
+        /// The name after the plugin's: `bar` for `::: chart.bar`.
+        component: string,
+        %flags: list<string>,
+        attrs: list<attr>,
+        files: list<file>,
+        blocks: list<block>,
+        theme: theme,
+    }
+
+    enum align { start, center, end, stretch }
+    enum text-align { left, center, right }
+    enum text-size { body, small, code, h1, h2, h3 }
+
+    record text {
+        /// Inline Markdown: **bold**, *emphasis*, `code`, $math$.
+        markdown: string,
+        size: text-size,
+        /// Multiplies the size; 1 keeps it.
+        scale: f32,
+        /// The theme's text colour if none.
+        color: option<rgb>,
+        bold: bool,
+        align: text-align,
+    }
+
+    record stack {
+        gap: f32,
+        /// Where children sit across the stack.
+        align: align,
+    }
+
+    variant content {
+        /// Children from top to bottom.
+        column(stack),
+        /// Children from left to right.
+        row(stack),
+        text(text),
+        /// A rectangle: its fill, stroke and radius.
+        rect,
+        ellipse,
+        /// An SVG document, drawn like an image: scaled to the room, its
+        /// aspect kept. It may not refer to files.
+        svg(string),
+        /// Blocks written inside the component, by index, laid out by koma
+        /// one under another. Each block can be placed once.
+        blocks(list<u32>),
+    }
+
+    record stroke { color: rgb, width: f32 }
+    record edges { top: f32, right: f32, bottom: f32, left: f32 }
+
+    record node {
+        content: content,
+        /// Indexes into `tree.nodes`; only stacks have children.
+        children: list<u32>,
+        /// Fixed size in px; otherwise the room given or what the content needs.
+        width: option<f32>,
+        height: option<f32>,
+        fill: option<rgb>,
+        stroke: option<stroke>,
+        radius: f32,
+        padding: edges,
+        /// In a column, take the height left over.
+        grow: bool,
+    }
+
+    record tree {
+        nodes: list<node>,
+        root: u32,
+        /// Shown as warnings at the component.
+        warnings: list<string>,
+    }
+
+    /// One component a plugin provides.
+    record component {
+        name: string,
+        /// Attributes it accepts: `{.flag}` and `{key=value}`.
+        %flags: list<string>,
+        keys: list<string>,
+        /// Those of `keys` that name a data file.
+        files: list<string>,
+    }
+}
+
+world plugin {
+    use types.{component, input, tree};
+
+    /// The components this plugin provides.
+    export components: func() -> list<component>;
+
+    /// Draws one; an error is shown at the component.
+    export render: func(input: input) -> result<tree, string>;
+}

@@ -46,7 +46,7 @@ koma theme [NAME]
 | `--force` | エラーがあっても書き出す |
 | `--port N` | `watch --html` のポート。既定は 8000（使用中なら次の空きポート） |
 
-`watch` が監視するのは、デッキ、デッキが読み込んだ画像、テーマファイル、`koma.toml`、フォントのディレクトリ（デッキの隣の `fonts/` と `koma.toml` の `[paths] fonts`）です。PDF は保存のたびに上書きされるので、ファイルの変更を検知して読み直すビューワー（Skim、Zathura、Okular、Evince、VS Code など）で開いておくと表示が追従します。`--html` では、ブラウザで開いた HTML がビルドの成功のたびに今のスライドとステップのまま再読み込みされ、エラーがあるときは診断が画面の下に表示されます。
+`watch` が監視するのは、デッキ、デッキが読み込んだ画像、テーマファイル、`koma.toml`、フォントのディレクトリ（デッキの隣の `fonts/` と `koma.toml` の `[paths] fonts`）、使ったプラグインとそれに渡したデータファイルです。PDF は保存のたびに上書きされるので、ファイルの変更を検知して読み直すビューワー（Skim、Zathura、Okular、Evince、VS Code など）で開いておくと表示が追従します。`--html` では、ブラウザで開いた HTML がビルドの成功のたびに今のスライドとステップのまま再読み込みされ、エラーがあるときは診断が画面の下に表示されます。
 
 出力ファイル名はデッキのファイル名から決まります（`talk.md` → `talk.pdf`、`talk.html`、`talk.layout.json`、`svg/talk-01-0.svg`、`png/talk-01-0.png`）。SVG・PNG のファイル名の末尾はスライド番号とステップ番号です。
 
@@ -58,6 +58,7 @@ PNG の出力には `rsvg-convert`（librsvg）が必要です。Nix でイン�
 |:--|:--|
 | `KOMA_FONT_PATH` | フォントを探すディレクトリ。`:` 区切りで複数指定できる |
 | `KOMA_THEME_PATH` | 名前で指定したテーマ（`NAME.toml`）を探すディレクトリ。`:` 区切りで複数指定できる |
+| `KOMA_PLUGIN_PATH` | [プラグイン](#プラグイン)（`NAME.wasm`）を探すディレクトリ。`:` 区切りで複数指定できる |
 | `XDG_CONFIG_HOME` | ユーザーの設定ディレクトリ。koma は `$XDG_CONFIG_HOME/koma`（なければ `~/.config/koma`）を使う |
 
 ## ファイルの構成
@@ -190,13 +191,17 @@ font = ["Noto Sans JP", "Hiragino Sans"]
 [paths]
 themes = ["styles"]   # theme: talk で styles/talk.toml を使う
 fonts = ["fonts"]     # フォントを探すディレクトリ
+plugins = ["plugins"] # ::: qr で plugins/qr.wasm を使う
+
+[plugins]             # 名前と違うファイルを使うときだけ
+qr = "vendor/qr-2.1.wasm"
 ```
 
 - `[deck]` には[デッキ設定](#デッキ設定)のキーを書きます。デッキの前書きに同じキーがあれば、前書きが優先されます。`koma` と `title` はデッキごとのものなので書けません
-- パス（`[paths]`、`font-regular`・`font-bold`、パスで書いた `theme`）は `koma.toml` からの相対パスです
+- パス（`[paths]`、`[plugins]`、`font-regular`・`font-bold`、パスで書いた `theme`）は `koma.toml` からの相対パスです
 - 読むのはいちばん近い 1 つだけで、上の階層のものと重ね合わせはしません
 - 使った `koma.toml` はビルドのたびに表示されます
-- `[plugins]` は今後の拡張のために予約されています（今は書くとエラー）
+- プラグインは `[plugins]` に書かなくても、`[paths] plugins` などに置けば名前で見つかります（[プラグイン](#プラグイン)）
 
 ## スライドとレイアウト
 
@@ -506,6 +511,63 @@ y="#a.cy - #b.top + 8"
 
 参照は依存関係の順に解決します。循環しているとエラーになります。
 
+## プラグイン
+
+組み込みにない部品は、WASM で書いたプラグインから足せます。
+
+````md
+::: qr {data="https://github.com/petitstrawberry/koma"}
+:::
+
+::: chart.bar
+| 言語 | 行数 |
+|--|--|
+| Rust | 7627 |
+| Markdown | 2400 |
+
+数字はリポジトリより
+:::
+````
+
+`::: qr` は `qr.wasm` の部品 `qr`、`::: chart.bar` は `chart.wasm` の部品 `bar` です。ファイルは次の順に探します。
+
+1. `koma.toml` の `[plugins]`（名前とファイルの対応）
+2. `koma.toml` の `[paths] plugins`
+3. `KOMA_PLUGIN_PATH`
+4. `~/.config/koma/plugins`（`XDG_CONFIG_HOME` があればそちら）
+
+- 読み込むのはデッキで使ったプラグインだけです。使ったものはビルドのたびに表示されます
+- 組み込みの部品と同じ名前のプラグインはエラーになります
+- `.step` と `#id` は組み込みの部品と同じく使えます。中に書いたブロックの `.step` も効きます
+- 属性の書き間違いは、プラグインが受け付けると宣言した属性をもとに報告します
+
+### 例のプラグイン
+
+リポジトリの `examples/plugins/` に 2 つあります。`koma.toml` の `[paths] plugins` にこのディレクトリを書くか、`.wasm` を `~/.config/koma/plugins` に置くと使えます。
+
+| 部品 | 内容 |
+|:--|:--|
+| `qr` | QR コード。`data` に中身、`size` に大きさ（px）。文字色で描く |
+| `chart.bar` | 横棒グラフ。中に書いた表（ラベルと値）か、`data` に指定した CSV から描く。表以外のブロックはグラフの下に置く |
+
+### プラグインを書く
+
+プラグインは WebAssembly の component で、インターフェースは [`wit/koma-plugin.wit`](../wit/koma-plugin.wit) です。2 つの関数を持ちます。
+
+- `components`：提供する部品の名前と、受け付ける属性を返す
+- `render`：属性、中に書いたブロックの文字列、データファイルの中身、テーマの色と文字サイズを受け取り、描くものを返す
+
+返すのは縦・横の並び、文字（インラインの Markdown）、矩形・楕円、SVG、中に書いたブロック（koma が組んだもの）の木です。koma はこれを組み込みの部品と同じく配置するので、文字はデッキのフォントで描かれ、はみ出しなどの検査も効きます。
+
+- プラグインには、ファイル・ネットワーク・時計など何も渡しません。データファイルは、部品が `files` で宣言した属性に書かれたものを koma が読んで渡します
+- 1 回の呼び出しごとに新しく起動し、計算量とメモリに上限があります。止まらないプラグインは打ち切ってエラーにします
+- 同じデッキからは同じスライドができます
+- プラグインは置かれる幅を知りません。大きさはテーマの文字サイズやスライドの大きさから決めます。はみ出せば koma が報告します
+
+Rust なら、`wit-bindgen` で書いて `wasm32-unknown-unknown` 向けにビルドし、`wasm-tools component new` で component にします（`examples/plugins/build.sh`）。WASI を使うツールチェーン（`wasm32-wasip2` など）で作ったものは、使わない WASI の取り込みが残るため今は読み込めません。
+
+koma を `cargo build --no-default-features --features embed-fonts` でビルドするとプラグインの機能を含めません（約 14 MB 小さくなります）。
+
 ## 数式
 
 LaTeX の数式モードの記法です。文中は `$...$`、独立した行は `$$ ... $$`。
@@ -562,7 +624,7 @@ LaTeX の数式モードの記法です。文中は `$...$`、独立した行は
 - 候補のうち、太字のあるファミリーを優先します。太字のあるものがなければ、最初に見つかったファミリーの通常の太さで太字も描画し、警告を出します。
 - あるフォントにない文字は、次の候補のフォントで描画します（コード → 本文など）。
 - ビルドのたびに、使ったフォントのファイルを表示します。`layout.json` にも記録します。
-- `cargo build --no-default-features` でビルドすると、組み込みフォントを含めません（約 17 MB 小さくなります）。
+- `cargo build --no-default-features --features plugins` でビルドすると、組み込みフォントを含めません（約 17 MB 小さくなります）。
 
 ## 出力
 

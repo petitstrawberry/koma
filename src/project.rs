@@ -4,7 +4,9 @@
 //! A deck uses the nearest `koma.toml` in its folder or above. Its `[deck]`
 //! table gives defaults for the deck settings, which the deck's own front
 //! matter overrides. A theme named rather than given by path is looked for in
-//! `[paths] themes`, then `KOMA_THEME_PATH`, then `~/.config/koma/themes`.
+//! `[paths] themes`, then `KOMA_THEME_PATH`, then `~/.config/koma/themes`;
+//! a plugin (`NAME.wasm`) in `[plugins]`, then `[paths] plugins`, then
+//! `KOMA_PLUGIN_PATH`, then `~/.config/koma/plugins`.
 
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
@@ -25,6 +27,10 @@ pub struct Project {
     pub theme_dirs: Vec<PathBuf>,
     /// Extra folders to look for fonts in, after the deck's own `fonts/`.
     pub font_dirs: Vec<PathBuf>,
+    /// `[plugins]`: a plugin's name → its file.
+    pub plugins: Vec<(String, PathBuf)>,
+    /// Where to look for `NAME.wasm`.
+    pub plugin_dirs: Vec<PathBuf>,
 }
 
 #[derive(Deserialize, Default)]
@@ -34,7 +40,8 @@ struct File {
     deck: toml::Table,
     #[serde(default)]
     paths: Paths,
-    plugins: Option<toml::Table>,
+    #[serde(default)]
+    plugins: toml::Table,
 }
 
 #[derive(Deserialize, Default)]
@@ -44,6 +51,8 @@ struct Paths {
     themes: Vec<String>,
     #[serde(default)]
     fonts: Vec<String>,
+    #[serde(default)]
+    plugins: Vec<String>,
 }
 
 /// The nearest `koma.toml` in `dir` or a folder above it.
@@ -68,8 +77,11 @@ pub fn load(dir: &Path) -> Result<Project, String> {
         let text = std::fs::read_to_string(&path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
         let file: File = toml::from_str(&text).map_err(|e| crate::theme_file::describe(&path.display().to_string(), &text, &e))?;
         let here = path.parent().map(Path::to_path_buf).unwrap_or_default();
-        if file.plugins.is_some() {
-            return Err(format!("{}: `[plugins]` is not supported yet", path.display()));
+        for (name, value) in &file.plugins {
+            let Some(v) = value.as_str() else {
+                return Err(format!("{}: `{name}` in [plugins] expects the path of a .wasm file", path.display()));
+            };
+            p.plugins.push((name.clone(), here.join(v)));
         }
         for (key, value) in &file.deck {
             if PER_DECK.contains(&key.as_str()) {
@@ -91,13 +103,18 @@ pub fn load(dir: &Path) -> Result<Project, String> {
         }
         p.theme_dirs.extend(file.paths.themes.iter().map(|d| here.join(d)));
         p.font_dirs.extend(file.paths.fonts.iter().map(|d| here.join(d)));
+        p.plugin_dirs.extend(file.paths.plugins.iter().map(|d| here.join(d)));
         p.file = Some(path);
     }
     if let Some(v) = std::env::var_os("KOMA_THEME_PATH") {
         p.theme_dirs.extend(std::env::split_paths(&v).filter(|d| !d.as_os_str().is_empty()));
     }
+    if let Some(v) = std::env::var_os("KOMA_PLUGIN_PATH") {
+        p.plugin_dirs.extend(std::env::split_paths(&v).filter(|d| !d.as_os_str().is_empty()));
+    }
     if let Some(u) = user_dir() {
         p.theme_dirs.push(u.join("themes"));
+        p.plugin_dirs.push(u.join("plugins"));
     }
     Ok(p)
 }
@@ -128,8 +145,12 @@ mod tests {
         assert_eq!(p.theme_dirs[0], root.join("styles"));
         std::fs::write(root.join(FILE), "[deck]\ntitle = \"x\"\n").unwrap();
         assert!(load(&deck).err().unwrap().contains("front matter"));
-        std::fs::write(root.join(FILE), "[plugins]\nqr = \"qr.wasm\"\n").unwrap();
-        assert!(load(&deck).err().unwrap().contains("not supported yet"));
+        std::fs::write(root.join(FILE), "[plugins]\nqr = \"vendor/qr.wasm\"\n[paths]\nplugins = [\"plugins\"]\n").unwrap();
+        let p = load(&deck).unwrap();
+        assert_eq!(p.plugins, vec![("qr".to_string(), root.join("vendor/qr.wasm"))]);
+        assert_eq!(p.plugin_dirs[0], root.join("plugins"));
+        std::fs::write(root.join(FILE), "[plugins]\nqr = 1\n").unwrap();
+        assert!(load(&deck).err().unwrap().contains("expects the path"));
         std::fs::write(root.join(FILE), "[pahts]\n").unwrap();
         assert!(load(&deck).err().unwrap().contains("koma.toml:1:"));
         let _ = std::fs::remove_dir_all(&root);

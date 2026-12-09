@@ -40,7 +40,8 @@
       devShells = forAll (pkgs: {
         default = pkgs.mkShell {
           inputsFrom = [ self.packages.${pkgs.stdenv.hostPlatform.system}.default ];
-          packages = with pkgs; [ rustfmt clippy rust-analyzer librsvg poppler-utils ];
+          # lld links and wasm-tools wraps the example plugins (examples/plugins/build.sh).
+          packages = with pkgs; [ rustfmt clippy rust-analyzer librsvg poppler-utils wasm-tools lld ];
         };
       });
     };

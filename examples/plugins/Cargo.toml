@@ -1,0 +1,15 @@
+# Example plugins for koma. Not part of koma's own build: run ./build.sh,
+# which writes qr.wasm and chart.wasm next to it.
+[workspace]
+resolver = "3"
+members = ["qr", "chart"]
+
+[workspace.dependencies]
+wit-bindgen = "0.64"
+
+[profile.release]
+opt-level = "s"
+lto = true
+strip = true
+panic = "abort"
+codegen-units = 1
