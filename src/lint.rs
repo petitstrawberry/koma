@@ -3,11 +3,56 @@
 use crate::base::Color;
 use crate::lir::*;
 use crate::source::Diags;
+use crate::view::Role;
 
 pub fn run(deck: &LDeck, diags: &mut Diags) {
     for s in &deck.slides {
         walk(&s.root, s.bg, s, diags);
+        s.root.walk(&mut |n, _| {
+            if n.role == Role::Diagram {
+                overlaps(n, s, diags);
+            }
+        });
     }
+}
+
+/// Boxes and text placed in a canvas may cover each other. One that lies
+/// wholly inside another (a label on a box) is meant; a partial overlap is not.
+fn overlaps(canvas: &LNode, s: &LSlide, diags: &mut Diags) {
+    let items: Vec<&LNode> = canvas.children.iter().filter(|c| matches!(c.role, Role::DiagramNode | Role::Label)).collect();
+    for (i, a) in items.iter().enumerate() {
+        for b in &items[i + 1..] {
+            let (ra, rb) = (a.rect, b.rect);
+            let w = (ra.x + ra.w).min(rb.x + rb.w) - ra.x.max(rb.x);
+            let h = (ra.y + ra.h).min(rb.y + rb.h) - ra.y.max(rb.y);
+            if w <= 2.0 || h <= 2.0 || inside(ra, rb) || inside(rb, ra) {
+                continue;
+            }
+            diags
+                .warn(b.span, format!("slide {}: {} overlaps {} by {:.0}×{:.0}px", s.number, name(b), name(a), w, h))
+                .hint("move one of them, or place one wholly inside the other");
+        }
+    }
+}
+
+fn inside(a: crate::base::Rect, b: crate::base::Rect) -> bool {
+    a.x >= b.x - 1.0 && a.y >= b.y - 1.0 && a.x + a.w <= b.x + b.w + 1.0 && a.y + a.h <= b.y + b.h + 1.0
+}
+
+fn name(n: &LNode) -> String {
+    if let Some(k) = &n.key {
+        return format!("`#{k}`");
+    }
+    let mut text = String::new();
+    n.walk(&mut |c, _| {
+        if text.is_empty() {
+            if let Some(t) = &c.text {
+                text = t.chars().take(16).collect();
+            }
+        }
+    });
+    let kind = if n.role == Role::DiagramNode { "box" } else { "text" };
+    if text.is_empty() { kind.to_string() } else { format!("{kind} “{text}”") }
 }
 
 fn walk(n: &LNode, mut bg: Color, s: &LSlide, diags: &mut Diags) {
