@@ -2,6 +2,7 @@
 //! itself is the library (`lib.rs`); this file reads arguments, writes the
 //! outputs it returns and prints its report.
 
+mod lsp;
 mod watch;
 
 use koma::{Format, Options, Search, Session, project, source, theme, theme_file};
@@ -27,11 +28,13 @@ fn usage() -> ExitCode {
        koma watch <deck.md> [--pdf] [--html] [--port N]\n\
        koma new <deck.md> [--theme NAME]\n\
        koma theme [NAME]\n\
+       koma lsp\n\
        koma complete <deck.md> --at LINE:COLUMN\n\n\
          new     write a new deck to start from\n\
          theme   list the built-in themes, or print one as TOML to start your own from\n\
          build   compile the deck (default outputs: pdf, html, json)\n\
          check   report diagnostics only\n\
+         lsp     for editors: a language server on standard input and output\n\
          complete  for editors: what can be typed at a place, as JSON; the deck's text is\n\
                  read from standard input, LINE and COLUMN count from 0 (COLUMN in UTF-16 units)\n\
          watch   rebuild on every change and open the result (default: --pdf)\n\
@@ -71,6 +74,9 @@ fn parse_args() -> Option<Args> {
 fn main() -> ExitCode {
     if std::env::args().nth(1).as_deref() == Some("theme") {
         return theme_cmd(std::env::args().nth(2).as_deref());
+    }
+    if std::env::args().nth(1).as_deref() == Some("lsp") {
+        return lsp::run();
     }
     if std::env::args().nth(1).as_deref() == Some("complete") {
         return complete_cmd(&std::env::args().skip(2).collect::<Vec<_>>());
@@ -160,22 +166,6 @@ fn theme_cmd(name: Option<&str>) -> ExitCode {
     ExitCode::from(1)
 }
 
-/// The byte offset of `line`:`column` in `text`; lines and columns count
-/// from 0 and a column is in UTF-16 units, as editors count. A place past
-/// the end of its line is the end of the line.
-fn offset_at(text: &str, line: usize, column: usize) -> usize {
-    let start: usize = text.split_inclusive('\n').take(line).map(str::len).sum();
-    let rest = text[start..].split('\n').next().unwrap_or("").trim_end_matches('\r');
-    let mut units = 0;
-    for (i, c) in rest.char_indices() {
-        if units >= column {
-            return start + i;
-        }
-        units += c.len_utf16();
-    }
-    start + rest.len()
-}
-
 /// `koma complete deck.md --at LINE:COLUMN`, the text on standard input:
 /// prints `{"replace": N, "items": [...]}`, where the chosen item's `insert`
 /// replaces the N UTF-16 units before the place.
@@ -196,7 +186,7 @@ fn complete_cmd(args: &[String]) -> ExitCode {
         eprintln!("error: cannot read the deck's text from standard input: {e}");
         return ExitCode::from(1);
     }
-    let c = Session::new(Search::from_env()).complete(&text, offset_at(&text, line, column), &deck);
+    let c = Session::new(Search::from_env()).complete(&text, lsp::offset_at(&text, line, column), &deck);
     let items: Vec<serde_json::Value> = c.items.iter().map(|i| serde_json::json!({ "label": i.label, "insert": i.insert, "detail": i.detail, "kind": i.kind.name() })).collect();
     println!("{}", serde_json::json!({ "replace": text[c.start..c.end].encode_utf16().count(), "items": items }));
     ExitCode::SUCCESS
@@ -540,16 +530,4 @@ mod tests {
         assert!(code[1] >= fig[1] + fig[3], "the wide code goes below it: {code:?} {fig:?}");
         assert!(code[2] > 1000.0, "and takes the full width again: {code:?}");
         let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn places_are_counted_as_editors_count() {
-        let text = "---\nkoma: 1\n---\n\n## 日本語😀 {.s\n";
-        // Line 4, after `## 日本語😀 {.s`: 3 + 3 kanji + an emoji of two units + 4.
-        let at = offset_at(text, 4, 3 + 3 + 2 + 4);
-        assert_eq!(&text[..at], "---\nkoma: 1\n---\n\n## 日本語😀 {.s");
-        assert_eq!(offset_at(text, 1, 99), "---\nkoma: 1".len(), "past the end of a line is its end");
-        assert_eq!(offset_at(text, 99, 0), text.len());
-        assert_eq!(offset_at("a\r\nb", 0, 5), 1, "a line ends before its \\r");
-    }
-}
+    }}

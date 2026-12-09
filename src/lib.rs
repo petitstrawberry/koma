@@ -232,12 +232,29 @@ impl Session {
     /// Compiles the deck at `deck`. Problems with the deck are reported in
     /// the output's diagnostics, never as a panic or an `Err`.
     pub fn compile(&mut self, deck_path: &Path, opts: &Options) -> Output {
+        match std::fs::read_to_string(deck_path) {
+            Ok(text) => self.compile_text(deck_path, text, opts),
+            Err(e) => Output::failed(format!("cannot read {}: {e}", deck_path.display()), vec![deck_path.to_path_buf()], None, Diags::default()),
+        }
+    }
+
+    /// What can be typed at byte `offset` of `text`, the text of the deck at
+    /// `deck_path`, and a few words on what is written there, if koma knows it.
+    pub fn hover(&mut self, text: &str, offset: usize, deck_path: &Path) -> Option<complete::Hover> {
+        let base_dir = deck_path.parent().map(Path::to_path_buf).unwrap_or_default();
+        let project = project::load(&base_dir, &self.search).unwrap_or_default();
+        let mut plugins = plugin::Plugins::with_cache(project.plugins.clone(), project.plugin_dirs.clone(), self.plugins.take().unwrap_or_default());
+        let out = complete::hover(text, offset, &base_dir, &project, &mut plugins);
+        self.plugins = Some(plugins.into_cache());
+        out
+    }
+
+    /// Compiles `text` as the deck at `deck_path`: for an editor, whose text
+    /// is not the file's yet. Everything else (koma.toml, images, plugins)
+    /// is found from the path, as for a file.
+    pub fn compile_text(&mut self, deck_path: &Path, text: String, opts: &Options) -> Output {
         let mut inputs = vec![deck_path.to_path_buf()];
         let mut diags = Diags::default();
-        let text = match std::fs::read_to_string(deck_path) {
-            Ok(t) => t,
-            Err(e) => return Output::failed(format!("cannot read {}: {e}", deck_path.display()), inputs, None, diags),
-        };
         let name = deck_path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
         let src = SourceFile::new(name, text);
 

@@ -67,6 +67,144 @@ pub struct Completions {
     pub items: Vec<Completion>,
 }
 
+/// A few words on what is written at a place.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Hover {
+    /// The bytes of the word.
+    pub start: usize,
+    pub end: usize,
+    /// The word as it is offered, like `kind=` or `.step`.
+    pub label: String,
+    pub kind: Kind,
+    pub detail: String,
+}
+
+/// What koma knows about the word at byte `offset`: the candidate it is,
+/// had it been chosen from the list. Nothing in prose, code or math.
+pub(crate) fn hover(text: &str, offset: usize, base_dir: &Path, project: &Project, plugins: &mut Plugins) -> Option<Hover> {
+    let mut offset = offset.min(text.len());
+    while !text.is_char_boundary(offset) {
+        offset -= 1;
+    }
+    let part = |c: char| !c.is_whitespace() && !matches!(c, '{' | '}' | '"' | '(' | ')' | '[' | ']');
+    let mut start = text[..offset].rfind(|c: char| !part(c)).map_or(0, |i| i + text[i..].chars().next().map_or(1, char::len_utf8));
+    let mut end = text[offset..].find(|c: char| !part(c)).map_or(text.len(), |i| offset + i);
+    // `key=value` is two words; so is `key: value`.
+    if let Some(eq) = text[start..end].find('=').map(|i| start + i) {
+        if offset <= eq { end = eq } else { start = eq + 1 }
+    }
+    if text[start..end].ends_with(':') && !text[start..end].starts_with(':') {
+        end -= 1;
+    }
+    if start >= end {
+        return None;
+    }
+    let found = complete(text, end, base_dir, project, plugins);
+    let word = &text[found.start.max(start).min(end)..end];
+    let it = found.items.into_iter().find(|i| i.label == word || i.label.strip_suffix('=') == Some(word))?;
+    (it.kind != Kind::File).then(|| Hover { start: end - word.len(), end, label: it.label, kind: it.kind, detail: it.detail })
+}
+
+/// A few words on a deck setting.
+fn about_setting(key: &str) -> &'static str {
+    match key {
+        "koma" => "The version of the notation; `1` today.",
+        "theme" => "The theme: a built-in name, one found by name, or the path of a theme file.",
+        "title" => "The deck's title: the PDF's document title and the HTML's `<title>`.",
+        "author" => "Who made it.",
+        "date" => "The day of the talk, `YYYY-MM-DD`.",
+        "description" => "What the deck is about.",
+        "event" => "Where it is given.",
+        "draft" => "`true` marks a deck not ready to be published; it looks the same.",
+        "aspect" => "`16:9` (1280×720) or `4:3` (960×720).",
+        "accent" => "The accent colour, `#rrggbb`.",
+        "bg" => "The background colour, `#rrggbb`.",
+        "fg" => "The text colour, `#rrggbb`.",
+        "font-size" => "The size of body text, in px.",
+        "paginate" => "`false` hides the page numbers.",
+        "font" => "The font family of body text.",
+        "font-mono" => "The font family of code.",
+        "font-math" => "The font family of formulas.",
+        "font-serif" => "The serif font family.",
+        "font-regular" => "A font file for body text, relative to the deck.",
+        "font-bold" => "A font file for bold text, relative to the deck.",
+        _ => "",
+    }
+}
+
+fn about_layout(name: &str) -> &'static str {
+    match name {
+        "default" => "Blocks stacked from the top.",
+        "title" => "A title slide: centred vertically, a rule over the heading, no page number.",
+        "section" => "A section break: one large heading.",
+        "two-col" => "Two columns, written as `::: left` and `::: right`.",
+        "center" => "Everything centred.",
+        _ => "",
+    }
+}
+
+fn about_component(name: &str) -> &'static str {
+    match name {
+        "columns" => "Columns side by side, each a `::: col`.",
+        "callout" => "A boxed note with a coloured bar: `kind` is note, tip, warn or danger.",
+        "canvas" => "A free area `h` px high; `:: box`, `:: text`, `:: arrow` and `:: line` are placed in it.",
+        "fit" => "Shrinks what is inside, down to 60%, until the slide holds it.",
+        "stack" => "Blocks stacked vertically, `gap` px apart.",
+        "col" => "A column of `columns`; `w` is its share of the width.",
+        "left" => "The left column of the `two-col` layout.",
+        "right" => "The right column of the `two-col` layout.",
+        "notes" => "Speaker notes: shown to the presenter, not on the slide.",
+        "box" => "A box in a canvas, with text inside.",
+        "text" => "Text in a canvas.",
+        "arrow" => "An arrow between two canvas elements, `from` and `to` as `#id.side`.",
+        "line" => "A line between two canvas elements, `from` and `to` as `#id.side`.",
+        _ => "",
+    }
+}
+
+/// A few words on a flag or key of `owner` (a component, a canvas item,
+/// `image`, or nothing in particular).
+fn about_attr(owner: &str, name: &str) -> &'static str {
+    match (owner, name) {
+        (_, "step") => "Shown one step later than what is before it; `step=N` names the step.",
+        (_, "nonum") => "No page number on this slide.",
+        (_, "bg") => "The slide's background colour, `#rrggbb`.",
+        (_, "ratio") => "The widths of the two columns of `two-col`, as `\"a:b\"`.",
+        (_, "align") => "`left`, `center` or `right`.",
+        (_, "small") => "Smaller text.",
+        (_, "muted") => "In the muted colour.",
+        (_, "accent") => "In the accent colour.",
+        (_, "bold") => "Bold.",
+        (_, "mark") => "Highlighted, as with a marker.",
+        (_, "color") => "The text colour, `#rrggbb`.",
+        (_, "hl") => "The lines to highlight, like `\"2,4-6\"`.",
+        (_, "caption") => "The alternative text is shown under the image.",
+        ("image", "left") => "Floats at the left; the text runs beside it.",
+        ("image", "right") => "Floats at the right; the text runs beside it.",
+        (_, "width") if owner == "image" => "The width, in px or `%` of the room.",
+        (_, "height") => "The height, in px.",
+        (_, "width") => "The stroke's width, in px.",
+        (_, "wide") => "The table takes the full width.",
+        ("callout", "kind") => "`note` (the default), `tip`, `warn` or `danger`.",
+        ("callout", "title") => "The heading; Note, Tip, Warning or Danger when left out.",
+        (_, "gap") => "The space between, in px.",
+        ("stack", "center") => "Centred horizontally.",
+        ("canvas", "h") => "The canvas's height, in px.",
+        ("col", "w") => "The column's share of the width.",
+        (_, "size") => "The text size, as a factor of body text.",
+        (_, "x") => "The horizontal place in the canvas: px, or `\"#id.right + 40\"`.",
+        (_, "y") => "The vertical place in the canvas: px, or `\"#id.bottom + 40\"`.",
+        (_, "w") => "The width, in px.",
+        (_, "h") => "The height, in px.",
+        (_, "origin") => "What `x` and `y` point at: `top-left` (the default), `top`, `left` or `center`.",
+        (_, "ghost") => "An outline only.",
+        (_, "round") => "Rounded corners.",
+        (_, "from") => "Where it starts, as `#id.side`.",
+        (_, "to") => "Where it ends, as `#id.side`.",
+        _ => "",
+    }
+}
+
 fn item(label: impl Into<String>, insert: impl Into<String>, detail: impl Into<String>, kind: Kind) -> Completion {
     Completion { label: label.into(), insert: insert.into(), detail: detail.into(), kind }
 }
@@ -146,7 +284,7 @@ fn front_matter<'a>(text: &str, line_start: usize, prefix: &'a str, project: &Pr
     }
     // The settings already written above or below are not offered again.
     let used: Vec<&str> = text.lines().skip(1).take_while(|l| l.trim() != "---").filter(|l| !std::ptr::eq(l.as_ptr(), text[line_start..].as_ptr())).filter_map(|l| l.split_once(':').map(|(k, _)| k.trim())).collect();
-    let items = theme::CONFIG_KEYS.iter().filter(|k| !used.contains(k)).map(|k| item(*k, format!("{k}: "), "", Kind::Key)).collect();
+    let items = theme::CONFIG_KEYS.iter().filter(|k| !used.contains(k)).map(|k| item(*k, format!("{k}: "), about_setting(k), Kind::Key)).collect();
     Some((prefix, items))
 }
 
@@ -168,13 +306,13 @@ fn body<'a>(prefix: &'a str, base_dir: &Path, plugins: &mut Plugins) -> Option<(
     if let Some(rest) = prefix.strip_prefix("---") {
         let word = rest.trim_start();
         if rest.len() > word.len() && !word.contains(char::is_whitespace) {
-            return Some((word, theme::layouts().map(|(n, accepts)| plain(n, accepts, Kind::Layout)).collect()));
+            return Some((word, theme::layouts().map(|(n, _)| plain(n, about_layout(n), Kind::Layout)).collect()));
         }
         return None;
     }
     if let Some(word) = canvas_item(t) {
         if !word.contains(char::is_whitespace) {
-            return Some((word, theme::CANVAS_ITEMS.iter().map(|(n, a)| plain(n, &accepted(*a), Kind::Component)).collect()));
+            return Some((word, theme::CANVAS_ITEMS.iter().map(|(n, a)| plain(n, &format!("{} `{}`", about_component(n), accepted(*a)), Kind::Component)).collect()));
         }
         return None;
     }
@@ -201,21 +339,20 @@ fn accepted((flags, keys): Accepts) -> String {
 }
 
 fn component_names(plugins: &mut Plugins) -> Vec<Completion> {
-    let mut out: Vec<Completion> = theme::components().map(|(n, a)| plain(n, &accepted(a), Kind::Component)).collect();
-    out.push(plain("col", "a column of `columns`", Kind::Component));
-    out.push(plain("left", "a slot of the `two-col` layout", Kind::Component));
-    out.push(plain("right", "a slot of the `two-col` layout", Kind::Component));
-    out.push(plain("notes", "speaker notes", Kind::Component));
+    let mut out: Vec<Completion> = theme::components().map(|(n, a)| plain(n, format!("{} `{}`", about_component(n), accepted(a)).trim_end_matches(" ``"), Kind::Component)).collect();
+    for n in ["col", "left", "right", "notes"] {
+        out.push(plain(n, about_component(n), Kind::Component));
+    }
     for (plugin, _) in plugins.available() {
         let provided = plugins.provides(&plugin);
         if provided.is_empty() {
             // Not loadable here: the name is still one that can be typed.
-            out.push(plain(&plugin, "plugin", Kind::Plugin));
+            out.push(plain(&plugin, "A plugin.", Kind::Plugin));
         }
         for info in provided {
             let name = if info.name == plugin { plugin.clone() } else { format!("{plugin}.{}", info.name) };
             let detail = info.flags.iter().map(|f| format!(".{f}")).chain(info.keys.iter().map(|k| format!("{k}="))).collect::<Vec<_>>().join(" ");
-            out.push(plain(&name, if detail.is_empty() { "plugin" } else { &detail }, Kind::Plugin));
+            out.push(plain(&name, &format!("From the plugin `{plugin}`. `{detail}`").replace(" ``", ""), Kind::Plugin));
         }
     }
     out
@@ -278,20 +415,21 @@ fn attrs<'a>(prefix: &'a str, open: usize, plugins: &mut Plugins) -> Option<(&'a
         vec![it]
     };
     let (flags, keys) = &own[0];
+    let owner = canvas_item(t).map(|w| w.split(|c: char| c.is_whitespace() || c == '{').next().unwrap_or("")).or(component).unwrap_or(if t.starts_with("![") { "image" } else { "" });
     // What the braces already hold is not offered again.
     let have: Vec<&str> = inner[..inner.len() - typed.len()].split_whitespace().map(|w| w.split('=').next().unwrap_or(w)).collect();
     let mut out = Vec::new();
     for f in flags.iter().map(String::as_str).chain(theme::COMMON_FLAGS.iter().copied()) {
         let label = format!(".{f}");
         if !have.contains(&label.as_str()) && !out.iter().any(|c: &Completion| c.label == label) {
-            out.push(plain(&label, "", Kind::Flag));
+            out.push(plain(&label, about_attr(owner, f), Kind::Flag));
         }
     }
     if !typed.starts_with('.') {
         for k in keys.iter().map(String::as_str).chain(theme::COMMON_KEYS.iter().copied()) {
             let label = format!("{k}=");
             if !have.contains(&k) && !out.iter().any(|c: &Completion| c.label == label) {
-                out.push(plain(&label, "", Kind::Attribute));
+                out.push(plain(&label, about_attr(owner, k), Kind::Attribute));
             }
         }
     }
@@ -478,5 +616,51 @@ mod tests {
         let (_, keys) = at_in(&format!("{HEAD}::: chart.bar {{|"), &root, &project);
         std::fs::remove_dir_all(&root).unwrap();
         assert!(keys.iter().any(|k| k == "data="), "{keys:?}");
+    }
+
+    /// Hovers at the `|` in `text`.
+    fn hover_at(text: &str) -> Option<(String, String, String)> {
+        let offset = text.find('|').unwrap();
+        let text = text.replacen('|', "", 1);
+        let mut plugins = Plugins::new(vec![], vec![]);
+        hover(&text, offset, Path::new("."), &Project::default(), &mut plugins).map(|h| (text[h.start..h.end].to_string(), h.label, h.detail))
+    }
+
+    #[test]
+    fn hover_says_what_a_word_is() {
+        let (word, label, detail) = hover_at(&format!("{HEAD}::: call|out {{kind=tip}}\n")).unwrap();
+        assert_eq!((word.as_str(), label.as_str()), ("callout", "callout"));
+        assert!(detail.contains("kind="), "{detail}");
+        let (word, label, detail) = hover_at(&format!("{HEAD}::: callout {{ki|nd=tip title=\"あ\"}}\n")).unwrap();
+        assert_eq!((word.as_str(), label.as_str()), ("kind", "kind="));
+        assert!(detail.contains("danger"));
+        assert_eq!(hover_at(&format!("{HEAD}::: callout {{kind=ti|p}}\n")).unwrap().0, "tip");
+        assert_eq!(hover_at(&format!("{HEAD}- 日本語の項目 {{.st|ep}}\n")).unwrap().1, ".step");
+        assert_eq!(hover_at(&format!("{HEAD}--- two-|col {{ratio=\"3:2\"}}\n")).unwrap().1, "two-col");
+        assert_eq!(hover_at(&format!("{HEAD}--- two-col {{rat|io=\"3:2\"}}\n")).unwrap().1, "ratio=");
+        assert_eq!(hover_at("---\nkoma: 1\npagi|nate: false\n---\n").unwrap().1, "paginate");
+        assert_eq!(hover_at(&format!("{HEAD}:: box {{#a x=0 .gho|st}}\n")).unwrap().2, "An outline only.");
+        // Nothing for prose, an unknown word, or code.
+        assert!(hover_at(&format!("{HEAD}ふつうの文 call|out\n")).is_none());
+        assert!(hover_at(&format!("{HEAD}::: nothing|such\n")).is_none());
+        assert!(hover_at(&format!("{HEAD}```\n::: call|out\n```\n")).is_none());
+        assert!(hover_at(&format!("{HEAD}|\n")).is_none());
+    }
+
+    /// Every name offered has a few words on it.
+    #[test]
+    fn everything_built_in_is_described() {
+        for k in theme::CONFIG_KEYS {
+            assert!(!about_setting(k).is_empty(), "{k}");
+        }
+        for (n, _) in theme::layouts() {
+            assert!(!about_layout(n).is_empty(), "{n}");
+        }
+        for (n, (flags, keys)) in theme::components().chain(theme::CANVAS_ITEMS.iter().copied()).chain([("col", theme::COL_ATTRS), ("image", theme::IMAGE_ATTRS), ("", theme::SLIDE_ATTRS), ("", theme::PARAGRAPH_ATTRS), ("", theme::CODE_ATTRS), ("", theme::TABLE_ATTRS), ("", theme::SPAN_ATTRS)]) {
+            assert!(n.is_empty() || n == "image" || !about_component(n).is_empty(), "{n}");
+            for a in flags.iter().chain(keys) {
+                assert!(!about_attr(n, a).is_empty(), "{n} {a}");
+            }
+        }
     }
 }
