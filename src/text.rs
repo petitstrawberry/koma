@@ -549,9 +549,15 @@ fn shape(fonts: &Fonts, para: &Para) -> Shaped {
         }
         }
     }
+    // Code keeps its columns: neither adjustment below applies between two
+    // glyphs of code. Between code and the text around it, both still do.
+    let code = |g: &G| matches!(para.runs[g.run].style.font, FontId::Mono | FontId::MonoBold);
     // Consecutive punctuation shares one blank half instead of two
     // (「。（」, 「」「」, 「（「」): the earlier glyph gives up its blank side.
     for k in 0..glyphs.len().saturating_sub(1) {
+        if code(&glyphs[k]) && code(&glyphs[k + 1]) {
+            continue;
+        }
         let (a, b) = (glyphs[k].punct, glyphs[k + 1].punct);
         let squeeze = match (a, b) {
             (Some(Punct::Close | Punct::Stop), Some(_)) => true,
@@ -569,7 +575,7 @@ fn shape(fonts: &Fonts, para: &Para) -> Shaped {
     // glyph as blank, so it vanishes when the line breaks between the two.
     for k in 0..glyphs.len().saturating_sub(1) {
         let (a, b) = (&glyphs[k], &glyphs[k + 1]);
-        if a.cluster == b.cluster {
+        if a.cluster == b.cluster || (code(a) && code(b)) {
             continue;
         }
         let (ca, cb) = (script(&text, a), script(&text, b));
