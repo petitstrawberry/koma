@@ -32,6 +32,32 @@ koma 本体の言語サーバー（`koma lsp`）に接続して動きます。�
 { "koma.path": "/Users/you/.cargo/bin/koma" }
 ```
 
+### Nix と direnv で使う
+
+Deck を置くリポジトリが `flake.nix` を持つ場合は、koma を devShell に加え、direnv で読み込む方法が使えます。koma の版がリポジトリごとに固定され、`koma.path` の設定は要りません。
+
+```nix
+{
+  inputs.koma.url = "github:petitstrawberry/koma";
+
+  outputs = { nixpkgs, koma, ... }: {
+    devShells.aarch64-darwin.default =
+      let pkgs = nixpkgs.legacyPackages.aarch64-darwin; in
+      pkgs.mkShell { packages = [ koma.packages.aarch64-darwin.default ]; };
+  };
+}
+```
+
+リポジトリの直下に `.envrc` を置き、`direnv allow` を実行します。
+
+```
+use flake
+```
+
+VS Code には direnv の拡張機能（`mkhl.direnv`）をインストールします。フォルダを開くと devShell の `PATH` が読み込まれ、`koma` が見つかります。読み込みより先にサーバーの起動が失敗した場合は、「koma: Restart Language Server」を実行します。
+
+koma を新しくするには `nix flake update koma` を実行します。`koma lsp` のない古い版が固定されていると、サーバーは起動しません。
+
 koma を更新したあとは、コマンドパレットの「koma: Restart Language Server」でサーバーを起動し直せます。
 
 ## インストール
