@@ -1,6 +1,8 @@
 # koma
 
-Markdown で書いたスライドを PDF・HTML・PNG などに変換するコマンドです。
+Slide compiler.
+
+Markdown で書いたスライドを PDF・HTML・PNG などに出力します。
 
 ![koma で作ったスライドの例](docs/images/tour.png)
 
