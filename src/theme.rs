@@ -74,7 +74,7 @@ impl Default for Tokens {
     }
 }
 
-const CONFIG_KEYS: &[&str] = &["title", "aspect", "accent", "bg", "fg", "font-size", "paginate", "font", "font-mono", "font-math", "font-serif", "font-regular", "font-bold"];
+const CONFIG_KEYS: &[&str] = &["koma", "title", "aspect", "accent", "bg", "fg", "font-size", "paginate", "font", "font-mono", "font-math", "font-serif", "font-regular", "font-bold"];
 
 pub fn tokens_from_config(deck: &Deck, diags: &mut Diags) -> Tokens {
     let mut t = Tokens::default();
@@ -83,6 +83,16 @@ pub fn tokens_from_config(deck: &Deck, diags: &mut Diags) -> Tokens {
             diags.error(e.span, format!("`{}` expects {expect}, got `{}`", e.key, e.value));
         };
         match e.key.as_str() {
+            "koma" => {
+                if e.value != KOMA_SYNTAX {
+                    match e.value.parse::<u32>() {
+                        Ok(v) if v > 1 => {
+                            diags.error(e.span, format!("this deck is written for koma syntax {v}; this koma reads syntax {KOMA_SYNTAX}")).hint("update koma");
+                        }
+                        _ => bad(diags, "the syntax version, `1`"),
+                    }
+                }
+            }
             "title" => t.title = e.value.clone(),
             "aspect" => match e.value.as_str() {
                 "16:9" => t.canvas = Size { w: 1280.0, h: 720.0 },
@@ -132,8 +142,16 @@ pub fn tokens_from_config(deck: &Deck, diags: &mut Diags) -> Tokens {
             }
         }
     }
+    if !deck.config.iter().any(|e| e.key == "koma") {
+        diags
+            .warn(None, "the deck does not declare that it is written for koma")
+            .hint(format!("add `koma: {KOMA_SYNTAX}` to the front matter, the `---` block at the top of the file"));
+    }
     t
 }
+
+/// The version of the deck language this build reads; decks declare it as `koma: 1`.
+pub const KOMA_SYNTAX: &str = "1";
 
 // ---------------------------------------------------------------------------
 

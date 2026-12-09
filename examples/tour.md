@@ -1,4 +1,5 @@
 ---
+koma: 1
 title: koma ツアー
 accent: #c8102e
 ---

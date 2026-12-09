@@ -40,6 +40,7 @@ PNG を書き出すには `rsvg-convert`（librsvg）が必要です。Nix 版�
 
 ````md
 ---
+koma: 1
 title: はじめてのスライド
 ---
 
