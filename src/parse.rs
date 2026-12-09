@@ -40,6 +40,46 @@ impl<'a> Line<'a> {
     }
 }
 
+/// The lines without those of `<!-- ... -->` comments, from line `from` on
+/// and outside code. A comment may run over many lines, slide breaks
+/// included: whatever is in it is not part of the deck. One with text after
+/// it on its line is left for the inline parser.
+fn without_comments<'a>(lines: Vec<Line<'a>>, from: usize, diags: &mut Diags) -> Vec<Line<'a>> {
+    let mut out = Vec::with_capacity(lines.len());
+    let mut fence: Option<(char, usize)> = None;
+    let mut i = 0;
+    while i < lines.len() {
+        let l = lines[i];
+        let t = l.trimmed();
+        if i < from {
+            out.push(l);
+        } else if let Some(f) = fence_open(t) {
+            match fence {
+                None => fence = Some(f),
+                Some((c, n)) if f.0 == c && f.1 >= n && t.trim_start_matches(c).trim().is_empty() => fence = None,
+                _ => {}
+            }
+            out.push(l);
+        } else if fence.is_none() && t.starts_with("<!--") {
+            match t[4..].find("-->") {
+                Some(end) if !t[4 + end + 3..].trim().is_empty() => out.push(l),
+                Some(_) => {}
+                None => match lines[i + 1..].iter().position(|l| l.text.contains("-->")) {
+                    Some(k) => i += k + 1,
+                    None => {
+                        diags.error(l.span(), "this comment is never closed").hint("close it with `-->`");
+                        i = lines.len();
+                    }
+                },
+            }
+        } else {
+            out.push(l);
+        }
+        i += 1;
+    }
+    out
+}
+
 pub fn parse(src: &SourceFile, diags: &mut Diags) -> Deck {
     let mut lines = Vec::new();
     let mut off = 0;
@@ -57,7 +97,7 @@ pub fn parse(src: &SourceFile, diags: &mut Diags) -> Deck {
         match lines[1..].iter().position(|l| l.text.trim_end() == "---") {
             Some(end) => {
                 for l in &lines[1..end + 1] {
-                    if l.is_blank() || l.trimmed().starts_with("//") {
+                    if l.is_blank() || l.trimmed().starts_with("//") || l.trimmed().starts_with('#') {
                         continue;
                     }
                     match l.text.split_once(':') {
@@ -81,6 +121,8 @@ pub fn parse(src: &SourceFile, diags: &mut Diags) -> Deck {
             }
         }
     }
+
+    let lines = without_comments(lines, i, diags);
 
     // Split into slides at `--- name {attrs}` lines that sit outside code fences.
     let mut start = i;
@@ -360,13 +402,8 @@ fn parse_blocks(lines: &[Line], diags: &mut Diags, ctx: Ctx) -> Vec<Block> {
         after_blank = false;
 
         // Raw HTML
-        if t.starts_with("<!--") || (t.starts_with('<') && t[1..].starts_with(|c: char| c.is_ascii_alphabetic() || c == '/')) {
-            let d = diags.error(l.span(), "raw HTML is not accepted");
-            if t.starts_with("<!--") {
-                d.hint("for speaker notes use `::: notes`; HTML cannot be reproduced in PDF or PPTX");
-            } else {
-                d.hint("HTML would only work in the HTML output; use a component or `::: ` block instead");
-            }
+        if t.starts_with('<') && t[1..].starts_with(|c: char| c.is_ascii_alphabetic() || c == '/') {
+            diags.error(l.span(), "raw HTML is not accepted").hint("HTML would only work in the HTML output; use a component or `::: ` block instead");
             i = skip_html(lines, i);
             continue;
         }
@@ -759,17 +796,6 @@ fn parse_table(lines: &[Line], start: usize, diags: &mut Diags) -> (Block, usize
 }
 
 fn skip_html(lines: &[Line], i: usize) -> usize {
-    let t = lines[i].trimmed();
-    if t.starts_with("<!--") {
-        let mut j = i;
-        while j < lines.len() {
-            if lines[j].text.contains("-->") {
-                return j + 1;
-            }
-            j += 1;
-        }
-        return j;
-    }
     let mut j = i + 1;
     while j < lines.len() && !lines[j].is_blank() {
         j += 1;
@@ -784,7 +810,6 @@ fn starts_block(t: &str) -> bool {
         || t.starts_with(":: ")
         || t.starts_with('>')
         || list_marker(t).is_some()
-        || t.starts_with("<!--")
         || t.starts_with("$$")
         || ref_def_line(t).is_some()
 }
@@ -1093,6 +1118,19 @@ pub fn parse_inlines(s: &str, off: usize, diags: &mut Diags) -> Inlines {
                 let code = if code.starts_with(' ') && code.ends_with(' ') && code.len() > 1 { &code[1..code.len() - 1] } else { code };
                 out.push(Inline::Code(code.to_string()));
                 i += n + end + n;
+                continue;
+            }
+        }
+        // A comment: not part of the deck.
+        if c == b'<' && s[i..].starts_with("<!--") {
+            if let Some(end) = s[i + 4..].find("-->") {
+                // One space stays between what is before and after it.
+                if buf.ends_with(' ') || i == 0 {
+                    let rest = &s[i + 4 + end + 3..];
+                    i = s.len() - rest.trim_start().len();
+                } else {
+                    i += 4 + end + 3;
+                }
                 continue;
             }
         }

@@ -254,6 +254,10 @@ pub(crate) fn complete(text: &str, offset: usize, base_dir: &Path, project: &Pro
     if line_start == 0 {
         return Completions::default();
     }
+    // Inside a comment nothing is the deck's.
+    if text[..offset].rfind("<!--").is_some_and(|open| !text[open..offset].contains("-->")) {
+        return Completions::default();
+    }
     match zone(text, line_start) {
         Zone::Code | Zone::Math => Completions::default(),
         Zone::FrontMatter => front_matter(text, line_start, prefix, project).map(|(typed, items)| found(typed, items)).unwrap_or_default(),

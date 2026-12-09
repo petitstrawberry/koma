@@ -653,4 +653,33 @@ mod tests {
         assert_eq!(at(format!("::: callout\n{}:::\n", lines(13, "- 中 "))), 18);
         std::fs::remove_dir_all(&root).unwrap();
     }
+
+    /// `<!-- -->` is a comment, over lines and slide breaks too; `#` in the
+    /// front matter. Not in code.
+    #[test]
+    fn comments_are_not_part_of_the_deck() {
+        let root = std::env::temp_dir().join(format!("koma-comments-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let deck = root.join("d.md");
+        let mut s = Session::new(Search::default());
+        let mut build = |text: &str| {
+            std::fs::write(&deck, text).unwrap();
+            let out = s.compile(&deck, &Options { formats: vec![Format::Json], ..Default::default() });
+            (out.slides, out.errors, out.json.clone().unwrap_or_default(), out.report(false))
+        };
+        let (slides, errors, json, report) = build(
+            "---\nkoma: 1\n# title: 消した題\ntitle: 題\n---\n\n## 見出し\n\n<!-- 一行 -->\n\n本文 <!-- 途中 --> 続き\n\n- 項目A\n<!-- - 消した項目 -->\n- 項目B\n\n`<!-- コード -->`\n\n<!--\n---\n\n## 消したスライド\n-->\n\n---\n\n## 二枚目\n",
+        );
+        assert_eq!((slides, errors), (2, 0), "{report}");
+        for gone in ["一行", "途中", "消した"] {
+            assert!(!json.contains(gone), "{gone}");
+        }
+        assert!(json.contains("本文 続き") && json.contains("<!-- コード -->") && json.contains("\"title\": \"題\""), "{json}");
+        // The two items are one list still.
+        assert_eq!(json.matches("\"role\": \"list\"").count(), 1, "{json}");
+        let (_, errors, _, report) = build("---\nkoma: 1\n---\n\n## 見出し\n\n<!--\n閉じていない\n");
+        assert!(errors == 1 && report.contains("never closed"), "{report}");
+        std::fs::remove_dir_all(&root).unwrap();
+    }
 }
