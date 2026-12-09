@@ -279,6 +279,8 @@ pub mod host {
         rt: Option<(Engine, Arc<Linker<State>>)>,
         /// How long one call may take.
         pub time_limit: Duration,
+        /// How many times a plugin was compiled.
+        pub compiles: usize,
         /// By name: the file and grants it was loaded with, and the result.
         loaded: HashMap<String, (PathBuf, Option<(std::time::SystemTime, u64)>, Grants, Result<Loaded, String>)>,
     }
@@ -359,7 +361,7 @@ pub mod host {
 
     impl Host {
         pub fn new() -> Host {
-            Host { rt: None, time_limit: TIMEOUT, loaded: HashMap::new() }
+            Host { rt: None, time_limit: TIMEOUT, compiles: 0, loaded: HashMap::new() }
         }
 
         fn runtime(&mut self) -> Result<(Engine, Arc<Linker<State>>), String> {
@@ -467,6 +469,7 @@ pub mod host {
             if !self.loaded.contains_key(name) {
                 let r = (|| {
                     let (engine, _) = self.runtime()?;
+                    self.compiles += 1;
                     let component = wasmtime::component::Component::from_file(&engine, path).map_err(|e| format!("cannot load plugin {}: {}", path.display(), first_line(&e)))?;
                     let mut none = |_: &Text, _: Option<f32>| Err("text cannot be measured while listing components".to_string());
                     let list = match self.call(&component, path, grants, &mut none, Call::Components).result? {

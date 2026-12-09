@@ -101,6 +101,9 @@ pub struct Output {
     pub warnings: usize,
     /// True when errors kept the outputs from being produced.
     pub blocked: bool,
+    /// False when the deck could not be read or its fonts loaded, so nothing
+    /// was laid out.
+    pub ran: bool,
     /// Files the build read (the deck, koma.toml, themes, images, fonts,
     /// plugins and their data), to rebuild when one changes.
     pub inputs: Vec<PathBuf>,
@@ -111,7 +114,7 @@ pub struct Output {
 impl Output {
     fn failed(message: String, inputs: Vec<PathBuf>, src: Option<SourceFile>, mut diags: Diags) -> Output {
         diags.error(None, message);
-        Output { pdf: None, html: None, svg: Vec::new(), json: None, slides: 0, frames: 0, errors: diags.count(Severity::Error), warnings: diags.count(Severity::Warning), blocked: true, inputs, src, diags }
+        Output { pdf: None, html: None, svg: Vec::new(), json: None, slides: 0, frames: 0, errors: diags.count(Severity::Error), warnings: diags.count(Severity::Warning), blocked: true, ran: false, inputs, src, diags }
     }
 
     pub fn diagnostics(&self) -> Vec<Diagnostic> {
@@ -136,8 +139,11 @@ impl Output {
             Some(src) => self.diags.render(src, color),
             None => self.diags.render(&SourceFile::new("", ""), color),
         };
+        if !self.ran {
+            return format!("{}\n", body.trim_end());
+        }
         let mut s = format!("{body}{} slides, {} frames · {} error(s), {} warning(s)\n", self.slides, self.frames, self.errors, self.warnings);
-        if self.blocked && self.src.is_some() && self.slides > 0 {
+        if self.blocked {
             s.push_str("no output written (fix the errors, or pass --force)\n");
         }
         s
@@ -165,6 +171,12 @@ pub struct Session {
 impl Session {
     pub fn new(search: Search) -> Session {
         Session { search, fonts: None, plugins: None }
+    }
+
+    /// How many times plugins have been compiled in this session.
+    #[cfg(feature = "plugins")]
+    pub fn plugin_compiles(&self) -> usize {
+        self.plugins.as_ref().map_or(0, |c| c.compiles)
     }
 
     /// How long one plugin call may take before it is stopped (10 s unless
@@ -312,6 +324,7 @@ impl Session {
             errors: diags.count(Severity::Error),
             warnings: diags.count(Severity::Warning),
             blocked: blocked && !opts.formats.is_empty(),
+            ran: true,
             inputs,
             src: Some(src),
             diags,
@@ -354,6 +367,13 @@ pub fn stamps(paths: &[PathBuf]) -> Vec<(PathBuf, Option<SystemTime>)> {
     out
 }
 
+// An app compiles on a background thread, holding the session behind a lock.
+const _: () = {
+    const fn send<T: Send>() {}
+    send::<Session>();
+    send::<Output>();
+};
+
 fn shares_key(a: &LSlide, b: &LSlide) -> bool {
     let mut ka = Vec::new();
     a.root.walk(&mut |n, _| ka.extend(n.key.clone()));
@@ -380,13 +400,12 @@ mod tests {
         let mut s = Session::new(Search::default());
         let opts = Options { formats: vec![Format::Svg], ..Default::default() };
 
-        let t = std::time::Instant::now();
         let first = s.compile(&deck, &opts);
-        let cold = t.elapsed();
-        let t = std::time::Instant::now();
+        assert_eq!(s.plugin_compiles(), 1);
+        let fonts = s.fonts.as_ref().unwrap().fonts.clone();
         let again = s.compile(&deck, &opts);
-        let warm = t.elapsed();
-        assert!(warm < cold, "the second build reuses fonts and the compiled plugin: {warm:?} vs {cold:?}");
+        assert_eq!(s.plugin_compiles(), 1, "the second build reuses the compiled plugin");
+        assert!(Arc::ptr_eq(&fonts, &s.fonts.as_ref().unwrap().fonts), "and the fonts");
         assert_eq!(first.report(false), again.report(false), "the same report, notes included");
         assert!(again.report(false).contains("plugins: qr"), "{}", again.report(false));
         assert!(again.inputs.iter().any(|p| p.ends_with("plugins/qr.wasm")));
@@ -399,6 +418,7 @@ mod tests {
         // A different file under the same name is loaded afresh.
         std::fs::copy(examples.join("chart.wasm"), root.join("plugins/qr.wasm")).unwrap();
         let swapped = s.compile(&deck, &opts);
+        assert_eq!(s.plugin_compiles(), 2, "a changed file is compiled again");
         // chart.wasm's one component takes `data` for a file to read.
         assert!(swapped.report(false).contains("cannot read `x`"), "{}", swapped.report(false));
         let _ = std::fs::remove_dir_all(&root);
