@@ -87,6 +87,7 @@ HTML は 1 ファイルで完結する発表用のページです。→ キー�
 
 - [`docs/tour.pdf`](docs/tour.pdf): 機能を 1 スライドずつ紹介するサンプルです。ソースは [`examples/tour.md`](examples/tour.md) です。
 - [`docs/reference.md`](docs/reference.md): 書き方と設定の一覧です。
+- [`editors/vscode/`](editors/vscode/): VS Code で koma の記法に色を付ける拡張です。
 
 ## 構成
 

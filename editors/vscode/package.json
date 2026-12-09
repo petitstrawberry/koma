@@ -1,0 +1,23 @@
+{
+  "name": "koma",
+  "displayName": "koma",
+  "description": "Highlighting and snippets for koma slide decks: slide separators with layouts, ::: components and {attributes} on top of Markdown",
+  "version": "0.1.0",
+  "publisher": "petitstrawberry",
+  "license": "MIT OR Apache-2.0",
+  "repository": { "type": "git", "url": "https://github.com/petitstrawberry/koma" },
+  "engines": { "vscode": "^1.80.0" },
+  "categories": ["Programming Languages", "Snippets"],
+  "contributes": {
+    "grammars": [
+      {
+        "scopeName": "markdown.koma.injection",
+        "path": "./syntaxes/koma.injection.json",
+        "injectTo": ["text.html.markdown"]
+      }
+    ],
+    "snippets": [
+      { "language": "markdown", "path": "./snippets/koma.json" }
+    ]
+  }
+}

@@ -1,0 +1,161 @@
+{
+  "scopeName": "markdown.koma.injection",
+  "injectionSelector": "L:text.html.markdown - (comment, meta.attributes.koma, meta.separator.slide.koma, meta.container.koma, meta.embedded.block.frontmatter, markup.fenced_code.block.markdown, markup.raw.block.markdown, markup.inline.raw.string.markdown, markup.math.block.markdown, markup.math.inline.markdown)",
+  "patterns": [
+    {
+      "include": "#slide"
+    },
+    {
+      "include": "#container"
+    },
+    {
+      "include": "#span"
+    },
+    {
+      "include": "#trailing-attributes"
+    }
+  ],
+  "repository": {
+    "slide": {
+      "name": "meta.separator.slide.koma",
+      "match": "^(---)[ \\t]+(?:([A-Za-z][\\w-]*))?[ \\t]*(\\{.*\\})?[ \\t]*$",
+      "captures": {
+        "1": {
+          "name": "punctuation.separator.slide.koma"
+        },
+        "2": {
+          "name": "entity.name.function.layout.koma"
+        },
+        "3": {
+          "name": "meta.attributes.koma",
+          "patterns": [
+            {
+              "include": "#attribute-body"
+            }
+          ]
+        }
+      }
+    },
+    "container": {
+      "name": "meta.container.koma",
+      "match": "^[ \\t]*(:{3,})[ \\t]*(?:((?:columns|col|left|right|callout|stack|fit|canvas|notes)(?![\\w.-]))|([A-Za-z][\\w-]*(?:\\.[\\w-]+)?))?[ \\t]*(\\{.*\\})?[ \\t]*$",
+      "captures": {
+        "1": {
+          "name": "punctuation.definition.container.koma"
+        },
+        "2": {
+          "name": "support.class.component.koma"
+        },
+        "3": {
+          "name": "entity.name.type.component.koma"
+        },
+        "4": {
+          "name": "meta.attributes.koma",
+          "patterns": [
+            {
+              "include": "#attribute-body"
+            }
+          ]
+        }
+      }
+    },
+    "span": {
+      "name": "meta.span.koma",
+      "begin": "(\\[)(?!\\^)(?=[^\\]\\n]*\\]\\{)",
+      "end": "(\\])(\\{[^}\\n]*\\})",
+      "beginCaptures": {
+        "1": {
+          "name": "punctuation.definition.span.begin.koma"
+        }
+      },
+      "endCaptures": {
+        "1": {
+          "name": "punctuation.definition.span.end.koma"
+        },
+        "2": {
+          "name": "meta.attributes.koma",
+          "patterns": [
+            {
+              "include": "#attribute-body"
+            }
+          ]
+        }
+      },
+      "contentName": "markup.other.span.koma"
+    },
+    "trailing-attributes": {
+      "patterns": [
+        {
+          "match": "(?<=\\))(\\{[#.\\w][^}\\n]*\\})",
+          "captures": {
+            "1": {
+              "name": "meta.attributes.koma",
+              "patterns": [
+                {
+                  "include": "#attribute-body"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "match": "(?:(?<=\\s)|^)(\\{[#.\\w][^}\\n]*\\})(?=[ \\t]*$)",
+          "captures": {
+            "1": {
+              "name": "meta.attributes.koma",
+              "patterns": [
+                {
+                  "include": "#attribute-body"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "attribute-body": {
+      "patterns": [
+        {
+          "match": "[{}]",
+          "name": "punctuation.definition.attributes.koma"
+        },
+        {
+          "match": "(#)([^\\s}=]+)",
+          "captures": {
+            "1": {
+              "name": "punctuation.definition.entity.koma"
+            },
+            "2": {
+              "name": "entity.name.tag.id.koma"
+            }
+          }
+        },
+        {
+          "match": "(\\.)([^\\s}=]+)",
+          "captures": {
+            "1": {
+              "name": "punctuation.definition.entity.koma"
+            },
+            "2": {
+              "name": "entity.other.attribute-name.class.koma"
+            }
+          }
+        },
+        {
+          "match": "([^\\s}=\"]+)(=)(\"[^\"]*\"|[^\\s}]*)",
+          "captures": {
+            "1": {
+              "name": "entity.other.attribute-name.koma"
+            },
+            "2": {
+              "name": "punctuation.separator.key-value.koma"
+            },
+            "3": {
+              "name": "string.unquoted.koma"
+            }
+          }
+        }
+      ]
+    }
+  }
+}

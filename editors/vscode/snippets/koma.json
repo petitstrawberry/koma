@@ -1,0 +1,70 @@
+{
+  "koma deck": {
+    "prefix": "koma",
+    "body": [
+      "---",
+      "koma: 1",
+      "title: ${1:タイトル}",
+      "---",
+      "",
+      "--- title",
+      "",
+      "# ${1}",
+      "",
+      "${2:名前}",
+      "",
+      "---",
+      "",
+      "## ${3:見出し}",
+      "",
+      "$0"
+    ],
+    "description": "A new koma deck"
+  },
+  "slide": {
+    "prefix": "slide",
+    "body": [
+      "---${1: ${2|title,section,two-col,center|}}",
+      "",
+      "## ${3:見出し}",
+      "",
+      "$0"
+    ],
+    "description": "A slide with a layout"
+  },
+  "columns": {
+    "prefix": "columns",
+    "body": [
+      "::: columns",
+      "::: col",
+      "$1",
+      ":::",
+      "::: col",
+      "$2",
+      ":::",
+      ":::",
+      "$0"
+    ],
+    "description": "Two columns"
+  },
+  "callout": {
+    "prefix": "callout",
+    "body": [
+      "::: callout {kind=${1|note,tip,warn|}}",
+      "$2",
+      ":::",
+      "$0"
+    ],
+    "description": "A callout"
+  },
+  "notes": {
+    "prefix": "notes",
+    "body": [
+      "::: notes",
+      "$1",
+      ":::",
+      "$0"
+    ],
+    "description": "Speaker notes"
+  }
+}
