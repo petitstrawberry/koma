@@ -46,7 +46,8 @@ const DEFAULT_SANS: &[&str] = &[
     "IPAGothic",
 ];
 /// Monospaced faces that also have Japanese glyphs (code comments are often Japanese).
-const DEFAULT_MONO: &[&str] = &["Noto Sans Mono CJK JP", "Source Han Code JP", "HackGen", "PlemolJP", "UDEV Gothic", "Osaka-Mono", "MS Gothic"];
+/// Then Latin-only ones; their missing Japanese glyphs come from the text font.
+const DEFAULT_MONO: &[&str] = &["Noto Sans Mono CJK JP", "Source Han Code JP", "HackGen", "PlemolJP", "UDEV Gothic", "Osaka-Mono", "MS Gothic", "Noto Sans Mono"];
 
 /// What the deck asks for. Families are tried in order; a file given
 /// explicitly wins over any family.
@@ -80,6 +81,13 @@ impl Fonts {
             db.load_fonts_dir(d);
         }
         db.load_system_fonts();
+        // Built-in fonts last, so anything installed takes precedence.
+        let mut builtin: HashMap<usvg::fontdb::ID, (&'static str, &'static [u8])> = HashMap::new();
+        for &(name, data) in crate::embedded::FONTS {
+            for id in db.load_font_source(Source::Binary(std::sync::Arc::new(data))) {
+                builtin.insert(id, (name, data));
+            }
+        }
 
         let mut cache: HashMap<String, &'static [u8]> = HashMap::new();
         let mut read = |path: &Path| -> Result<&'static [u8], String> {
@@ -111,6 +119,9 @@ impl Fonts {
         let mut picked: Vec<(&'static str, &'static [u8], u32, String, String)> = Vec::new();
         let from_db = |role: &'static str, id: usvg::fontdb::ID, read: &mut dyn FnMut(&Path) -> Result<&'static [u8], String>| -> Result<(&'static str, &'static [u8], u32, String, String), String> {
             let (family, index, _) = face_of(id).unwrap();
+            if let Some(&(name, data)) = builtin.get(&id) {
+                return Ok((role, data, index, family, format!("<built-in>/{name}")));
+            }
             let path = source_path(id).ok_or("font has no file")?;
             Ok((role, read(&path)?, index, family, path.display().to_string()))
         };
@@ -299,6 +310,8 @@ struct G {
     cluster: usize,
     cluster_end: usize,
     run: usize,
+    /// The font actually used: the run's own, or a fallback for this glyph.
+    font: FontId,
     space: bool,
     punct: Option<Punct>,
     /// Blank space inside the glyph's own box before its ink (a full-width
@@ -330,6 +343,37 @@ struct Shaped {
     missing: Vec<char>,
 }
 
+/// Fonts to try, in order, for characters the given font has no glyph for.
+/// Code falls back to the text face of the same weight; the text faces are last.
+fn fallbacks(id: FontId) -> &'static [FontId] {
+    match id {
+        FontId::Sans => &[FontId::Sans],
+        FontId::SansBold => &[FontId::SansBold, FontId::Sans],
+        FontId::Mono => &[FontId::Mono, FontId::Sans],
+        FontId::MonoBold => &[FontId::MonoBold, FontId::SansBold, FontId::Sans],
+    }
+}
+
+/// Split `text` into byte ranges each drawn with one font. Whitespace and
+/// combining marks stay with the character before them.
+fn font_segments(fonts: &Fonts, text: &str, primary: FontId) -> Vec<(usize, usize, FontId)> {
+    let chain = fallbacks(primary);
+    let mut out: Vec<(usize, usize, FontId)> = Vec::new();
+    for (i, ch) in text.char_indices() {
+        let end = i + ch.len_utf8();
+        let sticky = ch.is_whitespace() || ch.is_control() || matches!(ch as u32, 0x0300..=0x036F | 0x3099..=0x309A | 0xFE00..=0xFE0F);
+        let font = match out.last() {
+            Some(&(_, _, f)) if sticky => f,
+            _ => chain.iter().copied().find(|&f| fonts.get(f).face.glyph_index(ch).is_some()).unwrap_or(primary),
+        };
+        match out.last_mut() {
+            Some(last) if last.2 == font => last.1 = end,
+            _ => out.push((i, end, font)),
+        }
+    }
+    out
+}
+
 fn shape(fonts: &Fonts, para: &Para) -> Shaped {
     let mut text = String::new();
     let mut glyphs = Vec::new();
@@ -338,11 +382,14 @@ fn shape(fonts: &Fonts, para: &Para) -> Shaped {
         if run.text.is_empty() {
             continue;
         }
-        let base = text.len();
+        let run_base = text.len();
         text.push_str(&run.text);
-        let f = fonts.get(run.style.font);
+        for (seg_start, seg_end, font) in font_segments(fonts, &run.text, run.style.font) {
+        let seg = &run.text[seg_start..seg_end];
+        let base = run_base + seg_start;
+        let f = fonts.get(font);
         let mut buf = UnicodeBuffer::new();
-        buf.push_str(&run.text);
+        buf.push_str(seg);
         buf.guess_segment_properties();
         let out = rustybuzz::shape(&f.face, &[], buf);
         let scale = run.style.size / f.upem;
@@ -350,8 +397,8 @@ fn shape(fonts: &Fonts, para: &Para) -> Shaped {
         let pos = out.glyph_positions();
         for k in 0..infos.len() {
             let c = infos[k].cluster as usize;
-            let end = infos[k + 1..].iter().map(|i| i.cluster as usize).find(|&x| x != c).unwrap_or(run.text.len());
-            let ch = run.text[c..].chars().next().unwrap_or(' ');
+            let end = infos[k + 1..].iter().map(|i| i.cluster as usize).find(|&x| x != c).unwrap_or(seg.len());
+            let ch = seg[c..].chars().next().unwrap_or(' ');
             if infos[k].glyph_id == 0 && !ch.is_whitespace() && !missing.contains(&ch) {
                 missing.push(ch);
             }
@@ -367,11 +414,13 @@ fn shape(fonts: &Fonts, para: &Para) -> Shaped {
                 cluster: base + c,
                 cluster_end: base + end,
                 run: ri,
+                font,
                 space: ch.is_whitespace(),
                 punct,
                 lead: if punct == Some(Punct::Open) { half } else { 0.0 },
                 trail: if matches!(punct, Some(Punct::Close | Punct::Stop)) { half } else { 0.0 },
             });
+        }
         }
     }
     // Consecutive punctuation shares one blank half instead of two
@@ -594,12 +643,9 @@ pub fn paint(fonts: &Fonts, para: &Para, r: Rect) -> (Vec<Prim>, ParaLayout) {
             let style = &para.runs[ri].style;
             let start_pen = pen;
             let mut pg = Vec::new();
-            let c0 = g[line.glyphs[k]].cluster;
-            let mut c1 = c0;
             let mut j = k;
             while j < line.glyphs.len() && g[line.glyphs[j]].run == ri {
                 let gl = &g[line.glyphs[j]];
-                c1 = c1.max(gl.cluster_end);
                 pg.push((gl, pen - start_pen));
                 pen += gl.adv;
                 j += 1;
@@ -624,26 +670,30 @@ pub fn paint(fonts: &Fonts, para: &Para, r: Rect) -> (Vec<Prim>, ParaLayout) {
                     width: (style.size * 0.06).max(1.0),
                 });
             }
-            let text = sh.text[c0..c1].to_string();
-            runs.push(Prim::Glyphs(GlyphRun {
-                font: style.font as usize,
-                size: style.size,
-                color: style.color,
-                x: start_pen,
-                y: r.y + line.baseline,
-                glyphs: pg
-                    .iter()
-                    .map(|(gl, p)| PGlyph {
-                        id: gl.id,
-                        pen: *p,
-                        adv: gl.adv,
-                        dx: gl.dx,
-                        dy: gl.dy,
-                        range: (gl.cluster - c0)..(gl.cluster_end - c0),
-                    })
-                    .collect(),
-                text,
-            }));
+            // One glyph run per font inside the style run (fallback glyphs differ).
+            let mut a = 0;
+            while a < pg.len() {
+                let font = pg[a].0.font;
+                let mut b = a;
+                while b < pg.len() && pg[b].0.font == font {
+                    b += 1;
+                }
+                let (s0, s1) = (pg[a].0.cluster, pg[a..b].iter().map(|(x, _)| x.cluster_end).max().unwrap_or(pg[a].0.cluster));
+                let x0 = pg[a].1;
+                runs.push(Prim::Glyphs(GlyphRun {
+                    font: font as usize,
+                    size: style.size,
+                    color: style.color,
+                    x: start_pen + x0,
+                    y: r.y + line.baseline,
+                    glyphs: pg[a..b]
+                        .iter()
+                        .map(|(gl, p)| PGlyph { id: gl.id, pen: *p - x0, adv: gl.adv, dx: gl.dx, dy: gl.dy, range: (gl.cluster - s0)..(gl.cluster_end - s0) })
+                        .collect(),
+                    text: sh.text[s0..s1].to_string(),
+                }));
+                a = b;
+            }
             k = j;
         }
     }

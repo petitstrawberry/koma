@@ -3,6 +3,7 @@
 //!   source ──parse──▶ Semantic IR ──theme──▶ view tree ──layout──▶ Layout IR ──▶ PDF / HTML / SVG / PNG / JSON
 
 mod base;
+mod embedded;
 mod highlight;
 mod layout;
 mod lint;

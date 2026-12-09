@@ -3,6 +3,12 @@ name = "koma"
 version = "0.1.0"
 edition = "2024"
 
+[features]
+default = ["embed-fonts"]
+# Bundle Noto Sans JP and Noto Sans Mono (OFL, ~10 MB) so a deck builds on a
+# machine with no suitable fonts installed. Installed fonts still win.
+embed-fonts = []
+
 [dependencies]
 base64 = "0.23.1"
 imagesize = "0.15.0"
