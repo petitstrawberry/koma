@@ -3,6 +3,7 @@
 //!   source ──parse──▶ Semantic IR ──theme──▶ view tree ──layout──▶ Layout IR ──▶ PDF / HTML / SVG / PNG / JSON
 
 mod base;
+mod embedded;
 mod highlight;
 mod layout;
 mod lint;
@@ -84,14 +85,29 @@ fn main() -> ExitCode {
     let name = args.input.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
     let src = SourceFile::new(name, text);
     let mut diags = Diags::default();
-    let base_dir = args.input.parent().map(Path::to_path_buf).unwrap_or_default();
 
     // Front end
     let deck = parse::parse(&src, &mut diags);
     let tokens = theme::tokens_from_config(&deck, &mut diags);
-    let fonts = match text::Fonts::load(tokens.font_regular.as_deref(), tokens.font_bold.as_deref()) {
+    let base_dir = args.input.parent().map(Path::to_path_buf).unwrap_or_default();
+    let mut req = text::FontRequest {
+        sans: tokens.font.clone(),
+        mono: tokens.font_mono.clone(),
+        regular_file: tokens.font_regular.as_ref().map(|p| base_dir.join(p)),
+        bold_file: tokens.font_bold.as_ref().map(|p| base_dir.join(p)),
+        dirs: vec![],
+    };
+    let deck_fonts = base_dir.join("fonts");
+    if deck_fonts.is_dir() {
+        req.dirs.push(deck_fonts);
+    }
+    if let Some(v) = std::env::var_os("KOMA_FONT_PATH") {
+        req.dirs.extend(std::env::split_paths(&v));
+    }
+    let fonts = match text::Fonts::load(&req, &mut diags) {
         Ok(f) => f,
         Err(e) => {
+            eprint!("{}", diags.render(&src, std::io::stderr().is_terminal()));
             eprintln!("error: {e}");
             return ExitCode::from(1);
         }
@@ -100,7 +116,7 @@ fn main() -> ExitCode {
     // Middle: build view trees and lay them out
     let size = tokens.canvas;
     let title = if tokens.title.is_empty() { args.input.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default() } else { tokens.title.clone() };
-    let mut builder = theme::Builder::new(tokens, &mut diags, base_dir);
+    let mut builder = theme::Builder::new(tokens, &mut diags, base_dir, fonts.svg_fontdb());
     let mut built = Vec::new();
     for (i, s) in deck.slides.iter().enumerate() {
         built.push((builder.build_slide(s, i + 1), s));
@@ -149,7 +165,7 @@ fn main() -> ExitCode {
                 }
                 "json" => {
                     let p = out_dir.join(format!("{stem}.layout.json"));
-                    std::fs::write(&p, out_json::json(&ldeck, &src)).unwrap();
+                    std::fs::write(&p, out_json::json(&ldeck, &src, &fonts)).unwrap();
                     produced.push(p);
                 }
                 "svg" | "png" => {

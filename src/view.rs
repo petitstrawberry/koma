@@ -26,6 +26,11 @@ pub enum Role {
     Quote,
     Callout,
     Columns,
+    Table,
+    TableHead,
+    TableRow,
+    TableHeaderCell,
+    TableCell,
     Diagram,
     DiagramNode,
     Connector,
@@ -155,6 +160,8 @@ pub struct Frame {
     pub w: Option<f32>,
     pub h: Option<f32>,
     pub max_w: Option<f32>,
+    /// Sized after its fixed siblings, from the height they leave (figures).
+    pub flex: bool,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -169,13 +176,19 @@ pub struct BoxModel {
 pub struct ImageData {
     pub bytes: Arc<Vec<u8>>,
     pub format: ImageFormat,
+    /// Intrinsic size in px (for SVG, its viewport size).
     pub px: (u32, u32),
+    /// A parsed SVG with every font, `use` and style already resolved. All
+    /// backends draw this tree, never the original file, so a browser's own
+    /// fonts cannot change the picture.
+    pub svg: Option<Arc<usvg::Tree>>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum ImageFormat {
     Png,
     Jpeg,
+    Svg,
 }
 
 #[derive(Clone, Debug)]
@@ -188,6 +201,10 @@ pub enum Kind {
     Stack { axis: Axis, gap: f32, cross: Align, main: Align },
     Layer { h: Align, v: Align },
     Grid { cols: Vec<f32>, gap: f32 },
+    /// Children are rows; each row's children are its cells. Column widths
+    /// come from the cells' intrinsic widths. `rule` is drawn under each row
+    /// (the header's is `head_rule`), so a row hidden by a step hides its rule.
+    Table { cols: usize, stretch: bool, rule: Option<(Color, f32)>, head_rule: Option<(Color, f32)> },
     /// Local coordinate system; children are placed by anchor expressions.
     Canvas { h: f32 },
     /// Candidates tried in order; the first that fits the proposed height wins.

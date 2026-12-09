@@ -52,7 +52,14 @@ impl<'a> Engine<'a> {
                     (None, Some(fh)) => Size { w: fh * pw / ph, h: fh },
                     (Some(fw), Some(fh)) => Size { w: fw, h: fh },
                     (None, None) => {
-                        let s = (iw / pw).min(1.0);
+                        // Raster images never grow past their pixels; vectors may.
+                        let mut s = iw / pw;
+                        if let Some(h) = ih {
+                            s = s.min(h / ph);
+                        }
+                        if img.svg.is_none() {
+                            s = s.min(1.0);
+                        }
                         Size { w: pw * s, h: ph * s }
                     }
                 }
@@ -91,6 +98,11 @@ impl<'a> Engine<'a> {
                 let rows = n.children.len().div_ceil(cols.len().max(1));
                 Size { w: iw, h: h + gap * rows.saturating_sub(1) as f32 }
             }
+            Kind::Table { cols, stretch, .. } => {
+                let widths = self.table_widths(n, *cols, iw, *stretch);
+                let rows = self.table_rows(n, &widths);
+                Size { w: widths.iter().sum(), h: rows.iter().map(|(_, h)| h).sum() }
+            }
             Kind::Canvas { h } => Size { w: iw, h: *h },
             Kind::Fit { labels } => {
                 let k = self.choose_fit(n, iw, ih, labels);
@@ -128,7 +140,7 @@ impl<'a> Engine<'a> {
     }
 
     fn is_flexible(n: &Node) -> bool {
-        matches!(n.kind, Kind::Fit { .. })
+        matches!(n.kind, Kind::Fit { .. }) || n.frame.flex
     }
 
     fn vstack_sizes(&mut self, n: &Node, iw: f32, ih: Option<f32>, gap: f32) -> Vec<Size> {
@@ -140,9 +152,11 @@ impl<'a> Engine<'a> {
                 used += sizes[i].h;
             }
         }
+        // Flexible children share what the fixed ones leave.
+        let flex = n.children.iter().filter(|c| Self::is_flexible(c)).count().max(1) as f32;
         for (i, c) in n.children.iter().enumerate() {
             if Self::is_flexible(c) {
-                sizes[i] = self.measure(c, iw, ih.map(|h| (h - used).max(0.0)));
+                sizes[i] = self.measure(c, iw, ih.map(|h| ((h - used) / flex).max(0.0)));
             }
         }
         sizes
@@ -266,6 +280,21 @@ impl<'a> Engine<'a> {
                     y += rh + gap;
                 }
             }
+            Kind::Table { cols, stretch, rule, head_rule } => {
+                let widths = self.table_widths(n, *cols, inner.w, *stretch);
+                let total: f32 = widths.iter().sum();
+                let mut y = inner.y;
+                for (i, (row, h)) in self.table_rows(n, &widths).into_iter().enumerate() {
+                    let mut ln = self.place(&row, Rect::new(inner.x, y, total, h));
+                    let line = if i == 0 && row.role == Role::TableHead { head_rule } else { rule };
+                    if let Some((color, width)) = line {
+                        let ly = y + h - width / 2.0;
+                        ln.prims.push(Prim::Line { a: (inner.x, ly), b: (inner.x + total, ly), color: *color, width: *width });
+                    }
+                    out.children.push(ln);
+                    y += h;
+                }
+            }
             Kind::Canvas { .. } => self.place_canvas(n, inner, &mut out),
             Kind::Fit { labels } => {
                 let k = self.choose_fit(n, inner.w, Some(inner.h), labels);
@@ -274,6 +303,55 @@ impl<'a> Engine<'a> {
             Kind::Connector { .. } => {}
         }
         out
+    }
+
+    /// Column widths, CSS auto-layout style: max-content when it fits, else
+    /// each column gets its min-content plus a share of what is left in
+    /// proportion to how much more it would like.
+    fn table_widths(&mut self, n: &Node, cols: usize, avail: f32, stretch: bool) -> Vec<f32> {
+        let mut min = vec![0.0f32; cols];
+        let mut max = vec![0.0f32; cols];
+        for row in &n.children {
+            for (k, c) in row.children.iter().enumerate().take(cols) {
+                let (a, b) = match &c.kind {
+                    Kind::Text(p) => {
+                        let (a, b) = text::intrinsic(self.fonts, p);
+                        (a + c.boxm.pad.h(), b + c.boxm.pad.h())
+                    }
+                    _ => {
+                        let s = self.measure(c, avail, None);
+                        (s.w, s.w)
+                    }
+                };
+                min[k] = min[k].max(a);
+                max[k] = max[k].max(b);
+            }
+        }
+        let (smin, smax): (f32, f32) = (min.iter().sum(), max.iter().sum());
+        if smax <= avail {
+            if stretch && smax > 0.0 {
+                return max.iter().map(|m| m * avail / smax).collect();
+            }
+            return max;
+        }
+        if smin >= avail || smax - smin < 1e-3 {
+            return min;
+        }
+        let k = (avail - smin) / (smax - smin);
+        min.iter().zip(&max).map(|(a, b)| a + (b - a) * k).collect()
+    }
+
+    /// Rows re-expressed as grids over the decided widths, with their heights.
+    fn table_rows(&mut self, n: &Node, widths: &[f32]) -> Vec<(Node, f32)> {
+        n.children
+            .iter()
+            .map(|row| {
+                let mut r = row.clone();
+                r.kind = Kind::Grid { cols: widths.to_vec(), gap: 0.0 };
+                let h = self.measure(&r, widths.iter().sum(), None).h;
+                (r, h)
+            })
+            .collect()
     }
 
     fn place_canvas(&mut self, n: &Node, inner: Rect, out: &mut LNode) {

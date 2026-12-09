@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="600" height="260" viewBox="0 0 600 260" font-family="Helvetica, sans-serif">
+  <rect x="10" y="10" width="580" height="70" rx="8" fill="#fdf1f0" stroke="#b85450" stroke-width="2"/>
+  <text x="300" y="53" font-size="24" text-anchor="middle" fill="#a03a36">ソース (.md)</text>
+  <rect x="10" y="100" width="580" height="70" rx="8" fill="#f3f8ee" stroke="#5c9a3c" stroke-width="2"/>
+  <text x="300" y="143" font-size="24" text-anchor="middle" fill="#3d6b26">Layout IR</text>
+  <rect x="10" y="190" width="580" height="60" rx="8" fill="#ffffff" stroke="#333" stroke-width="2"/>
+  <text x="300" y="228" font-size="22" text-anchor="middle" fill="#222">PDF · HTML · SVG · PNG</text>
+</svg>

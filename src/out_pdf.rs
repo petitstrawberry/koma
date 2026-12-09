@@ -20,7 +20,7 @@ use krilla::outline::{Outline, OutlineNode};
 use krilla::page::PageSettings;
 use krilla::paint::{Fill, Stroke};
 use krilla::surface::Surface;
-use krilla::tagging::{Artifact, ArtifactType, ContentTag, ListNumbering, Node as TNode, SpanTag, Tag, TagGroup, TagKind, TagTree};
+use krilla::tagging::{Artifact, TableHeaderScope, ArtifactType, ContentTag, ListNumbering, Node as TNode, SpanTag, Tag, TagGroup, TagKind, TagTree};
 use krilla::text::{Font, GlyphId, KrillaGlyph};
 use krilla::Document;
 use std::num::NonZeroU16;
@@ -171,6 +171,10 @@ fn map_role(n: &LNode) -> Map {
         Role::ListItem => Map::Group(Tag::LI.into()),
         Role::Marker => Map::Group(Tag::Lbl.into()),
         Role::Code => Map::Group(Tag::Code.into()),
+        Role::Table => Map::Group(Tag::Table.into()),
+        Role::TableHead | Role::TableRow => Map::Group(Tag::TR.into()),
+        Role::TableHeaderCell => Map::Group(Tag::TH(TableHeaderScope::Column).into()),
+        Role::TableCell => Map::Group(Tag::TD.into()),
         Role::Quote => Map::Group(Tag::BlockQuote.into()),
         Role::Callout => Map::Group(Tag::Note.into()),
         Role::Figure | Role::Diagram => Map::Group(Tag::Figure(Some(alt_text(n))).into()),
@@ -296,11 +300,20 @@ impl Ctx<'_> {
                     s.draw_path(&path);
                 }
             }
+            Prim::Image { r, img } if img.svg.is_some() => {
+                use krilla_svg::{SurfaceExt, SvgSettings};
+                if let Some(sz) = Size::from_wh(r.w, r.h) {
+                    s.push_transform(&Transform::from_translate(r.x, r.y));
+                    s.draw_svg(img.svg.as_ref().unwrap(), sz, SvgSettings::default());
+                    s.pop();
+                }
+            }
             Prim::Image { r, img } => {
                 let data: krilla::Data = img.bytes.clone().into();
                 let im = match img.format {
                     ImageFormat::Png => Image::from_png(data, true),
                     ImageFormat::Jpeg => Image::from_jpeg(data, true),
+                    ImageFormat::Svg => unreachable!("svg images carry a tree"),
                 };
                 if let (Ok(im), Some(sz)) = (im, Size::from_wh(r.w, r.h)) {
                     s.push_transform(&Transform::from_translate(r.x, r.y));

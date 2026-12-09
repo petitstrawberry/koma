@@ -72,6 +72,8 @@ pub enum BlockKind {
     List { ordered: bool, items: Vec<ListItem> },
     Code { lang: Option<String>, lines: Vec<String>, line_spans: Vec<Span>, highlights: Vec<Highlight> },
     Figure { path: String, alt: String },
+    /// A pipe table. `rows[0]` is the header row.
+    Table { aligns: Vec<ColAlign>, rows: Vec<TableRow> },
     Quote(Vec<Block>),
     Rule,
     /// `::: name {attrs}` ... `:::`
@@ -88,12 +90,29 @@ impl BlockKind {
             BlockKind::List { .. } => "list",
             BlockKind::Code { .. } => "code block",
             BlockKind::Figure { .. } => "figure",
+            BlockKind::Table { .. } => "table",
             BlockKind::Quote(_) => "quote",
             BlockKind::Rule => "rule",
             BlockKind::Container { .. } => "block",
             BlockKind::Leaf { .. } => "element",
         }
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum ColAlign {
+    Default,
+    Left,
+    Center,
+    Right,
+}
+
+#[derive(Debug)]
+pub struct TableRow {
+    pub cells: Vec<Inlines>,
+    pub attrs: Attrs,
+    pub span: Span,
+    pub step: Option<u32>,
 }
 
 /// From `step` onward, only `lines` (1-based) are emphasised.

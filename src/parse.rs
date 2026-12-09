@@ -348,6 +348,14 @@ fn parse_blocks(lines: &[Line], diags: &mut Diags, ctx: Ctx) -> Vec<Block> {
             continue;
         }
 
+        // Table: a row of cells over a `|---|:--:|` delimiter row
+        if t.contains('|') && i + 1 < lines.len() && delimiter_row(lines[i + 1].trimmed()).is_some() {
+            let (block, next) = parse_table(lines, i, diags);
+            out.push(block);
+            i = next;
+            continue;
+        }
+
         // Quote
         if t.starts_with('>') {
             let mut inner = Vec::new();
@@ -442,6 +450,123 @@ fn parse_blocks(lines: &[Line], diags: &mut Diags, ctx: Ctx) -> Vec<Block> {
         i = j;
     }
     out
+}
+
+/// `|---|:--|:-:|--:|` → column alignments.
+fn delimiter_row(t: &str) -> Option<Vec<ColAlign>> {
+    if !t.contains('-') || !t.chars().all(|c| matches!(c, '|' | '-' | ':' | ' ' | '\t')) {
+        return None;
+    }
+    let inner = t.trim().trim_start_matches('|').trim_end_matches('|');
+    let mut out = Vec::new();
+    for c in inner.split('|') {
+        let c = c.trim();
+        let body = c.trim_start_matches(':').trim_end_matches(':');
+        if body.is_empty() || !body.chars().all(|x| x == '-') {
+            return None;
+        }
+        out.push(match (c.starts_with(':'), c.ends_with(':')) {
+            (true, true) => ColAlign::Center,
+            (true, false) => ColAlign::Left,
+            (false, true) => ColAlign::Right,
+            _ => ColAlign::Default,
+        });
+    }
+    Some(out)
+}
+
+/// Split a table row into (cell text, offset) pairs. `\|` and pipes inside
+/// code spans do not split.
+fn split_cells(l: Line) -> Vec<(&str, usize)> {
+    let t = l.text;
+    let b = t.as_bytes();
+    let mut s = t.len() - t.trim_start().len();
+    let mut end = t.trim_end().len();
+    if b.get(s) == Some(&b'|') {
+        s += 1;
+    }
+    if end > s && b[end - 1] == b'|' && (end < 2 || b[end - 2] != b'\\') {
+        end -= 1;
+    }
+    let mut out = Vec::new();
+    let mut start = s;
+    let mut i = s;
+    let mut code = 0usize;
+    while i < end {
+        match b[i] {
+            b'\\' => i += 1,
+            b'`' => {
+                let n = t[i..end].bytes().take_while(|&x| x == b'`').count();
+                if code == 0 {
+                    code = n;
+                } else if code == n {
+                    code = 0;
+                }
+                i += n - 1;
+            }
+            b'|' if code == 0 => {
+                out.push((&t[start..i], l.off + start));
+                start = i + 1;
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    out.push((&t[start..end], l.off + start));
+    out
+}
+
+fn parse_table(lines: &[Line], start: usize, diags: &mut Diags) -> (Block, usize) {
+    let aligns = delimiter_row(lines[start + 1].trimmed()).unwrap();
+    let mut rows = Vec::new();
+    let mut i = start;
+    let mut attrs = Attrs::default();
+    while i < lines.len() {
+        let l = lines[i].dedent(usize::MAX);
+        if i == start + 1 {
+            i += 1;
+            continue;
+        }
+        let t = l.trimmed();
+        if l.is_blank() {
+            break;
+        }
+        // `{attrs}` alone on the line after the table belongs to the table.
+        if i > start + 1 && t.starts_with('{') && t.ends_with('}') && looks_like_attrs(&t[1..t.len() - 1]) {
+            let (_, a) = split_trailing_attrs(l.text, l.off, diags);
+            attrs = a.unwrap_or_default();
+            i += 1;
+            break;
+        }
+        if i > start + 1 && (!t.contains('|') || starts_block(t)) {
+            break;
+        }
+        let (body, row_attrs) = split_trailing_attrs(l.text, l.off, diags);
+        let body_line = Line { text: body.trim_end(), off: l.off };
+        let raw = split_cells(body_line);
+        if raw.len() != aligns.len() {
+            diags
+                .warn(l.span(), format!("this row has {} cell(s) but the table has {} column(s)", raw.len(), aligns.len()))
+                .hint(if raw.len() > aligns.len() { "extra cells are dropped; write `\\|` for a literal pipe" } else { "missing cells are left empty" });
+        }
+        let mut cells = Vec::new();
+        for k in 0..aligns.len() {
+            cells.push(match raw.get(k) {
+                Some((c, off)) => {
+                    let lead = c.len() - c.trim_start().len();
+                    parse_inlines(c.trim(), off + lead, diags)
+                }
+                None => Inlines::new(),
+            });
+        }
+        if i == start && row_attrs.is_some() {
+            diags.error(row_attrs.as_ref().unwrap().span, "the header row cannot take attributes").hint("put table attributes on a line of their own after the table, e.g. `{.step}`");
+        }
+        rows.push(TableRow { cells, attrs: if i == start { Attrs::default() } else { row_attrs.unwrap_or_default() }, span: l.span(), step: None });
+        i += 1;
+    }
+    let span = Span::new(lines[start].off, lines[i - 1].span().end);
+    (Block { kind: BlockKind::Table { aligns, rows }, attrs, span, step: None }, i)
 }
 
 fn skip_html(lines: &[Line], i: usize) -> usize {
@@ -846,6 +971,7 @@ fn block_plain(b: &Block) -> String {
         BlockKind::Code { lines, .. } => lines.join("\n"),
         BlockKind::Quote(c) | BlockKind::Container { children: c, .. } => c.iter().map(block_plain).collect::<Vec<_>>().join("\n"),
         BlockKind::Figure { alt, .. } => alt.clone(),
+        BlockKind::Table { rows, .. } => rows.iter().map(|r| r.cells.iter().map(plain_text).collect::<Vec<_>>().join(" | ")).collect::<Vec<_>>().join("\n"),
         BlockKind::Rule => String::new(),
     }
 }
@@ -899,6 +1025,12 @@ fn assign_steps(slide: &mut Slide, diags: &mut Diags) {
             BlockKind::Quote(children) | BlockKind::Container { children, .. } => {
                 for c in children {
                     visit(c, counter, here, diags);
+                }
+            }
+            BlockKind::Table { rows, .. } => {
+                for r in rows {
+                    let s = own_step(&r.attrs, r.span, counter, diags);
+                    r.step = s.or(here);
                 }
             }
             BlockKind::Code { lines, highlights, .. } => {
