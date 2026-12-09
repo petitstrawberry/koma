@@ -23,6 +23,10 @@ pub fn json(deck: &LDeck, src: &SourceFile, fonts: &crate::text::Fonts) -> Strin
     let v = json!({
         "canvas": {"w": deck.size.w, "h": deck.size.h},
         "title": deck.title,
+        "author": deck.meta.author,
+        "description": deck.meta.description,
+        "event": deck.meta.event,
+        "date": deck.meta.date.map(|d| d.iso()),
         "fonts": fonts.resolved.iter().map(|r| json!({"role": r.role, "family": r.family, "file": r.file, "index": r.index})).collect::<Vec<_>>(),
         "slides": slides,
     });

@@ -290,6 +290,7 @@ fn compile(args: &Args, live: bool) -> Outcome {
     // Middle: build view trees and lay them out
     let size = tokens.canvas;
     let title = if tokens.title.is_empty() { args.input.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default() } else { tokens.title.clone() };
+    let meta = tokens.meta.clone();
     let mut builder = theme::Builder::new(tokens, &mut diags, base_dir, fonts.svg_fontdb());
     builder.plugins = plugin::Plugins::new(project.plugins.clone(), project.plugin_dirs.clone());
     builder.fonts = Some(&fonts);
@@ -331,7 +332,7 @@ fn compile(args: &Args, live: bool) -> Outcome {
         let root = eng.place(&b.root, Rect::new(0.0, 0.0, size.w, size.h));
         slides.push(LSlide { number: i + 1, layout: b.layout, title: b.title, steps: s.steps, bg: b.bg, notes: s.notes.clone(), span: s.span, root });
     }
-    let ldeck = LDeck { size, title, slides };
+    let ldeck = LDeck { size, title, meta, slides };
     lint::run(&ldeck, &mut diags);
 
     let color = std::io::stderr().is_terminal();
@@ -455,10 +456,10 @@ mod tests {
         let deck_dir = root.join("slides/20261209");
         std::fs::create_dir_all(&deck_dir).unwrap();
         std::fs::create_dir_all(root.join("styles")).unwrap();
-        std::fs::write(root.join("koma.toml"), "[deck]\ntheme = \"talk\"\naspect = \"16:9\"\npaginate = false\n\n[paths]\nthemes = [\"styles\"]\n").unwrap();
+        std::fs::write(root.join("koma.toml"), "[deck]\ntheme = \"talk\"\naspect = \"16:9\"\npaginate = false\nauthor = \"someone\"\n\n[paths]\nthemes = [\"styles\"]\n").unwrap();
         std::fs::write(root.join("styles/talk.toml"), "base = \"lab\"\n").unwrap();
         let input = deck_dir.join("index.md");
-        std::fs::write(&input, "---\nkoma: 1\naspect: 4:3\n---\n\n## x\n").unwrap();
+        std::fs::write(&input, "---\nkoma: 1\naspect: 4:3\ndate: 2026-12-09\nevent: a meetup\n---\n\n## x\n").unwrap();
         let a = Args { cmd: "build".into(), input, out: Some(root.join("out")), formats: vec!["json".into()], handout: false, force: false, port: 0, theme: None };
         let o = compile(&a, false);
         assert!(o.log.contains("0 error(s), 0 warning(s)"), "{}", o.log);
@@ -467,6 +468,7 @@ mod tests {
         let j: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(root.join("out/index.layout.json")).unwrap()).unwrap();
         assert_eq!(j["canvas"]["w"].as_f64(), Some(960.0), "the deck's aspect wins");
         assert!(!j["slides"][0]["tree"].to_string().contains("\"text\":\"1\""), "koma.toml's paginate = false applies");
+        assert_eq!((j["author"].as_str(), j["date"].as_str(), j["event"].as_str()), (Some("someone"), Some("2026-12-09"), Some("a meetup")));
         let _ = std::fs::remove_dir_all(&root);
     }
 

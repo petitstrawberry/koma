@@ -34,6 +34,8 @@ pub struct Tokens {
     pub line_height: f32,
     pub paginate: bool,
     pub title: String,
+    /// About the deck, for the PDF's and HTML's metadata.
+    pub meta: crate::lir::Meta,
     /// Font files, resolved against the deck or the theme file that named them.
     pub font_regular: Option<PathBuf>,
     pub font_bold: Option<PathBuf>,
@@ -104,6 +106,7 @@ impl Default for Tokens {
             line_height: 1.45,
             paginate: true,
             title: String::new(),
+            meta: Default::default(),
             font_regular: None,
             font_bold: None,
             font: Vec::new(),
@@ -129,7 +132,7 @@ impl Default for Tokens {
     }
 }
 
-const CONFIG_KEYS: &[&str] = &["koma", "theme", "title", "aspect", "accent", "bg", "fg", "font-size", "paginate", "font", "font-mono", "font-math", "font-serif", "font-regular", "font-bold"];
+const CONFIG_KEYS: &[&str] = &["koma", "theme", "title", "author", "date", "description", "event", "aspect", "accent", "bg", "fg", "font-size", "paginate", "font", "font-mono", "font-math", "font-serif", "font-regular", "font-bold"];
 
 /// One deck setting: from the deck's front matter (with its place in the
 /// source), or from the `koma.toml` it shares with other decks.
@@ -195,6 +198,13 @@ pub fn tokens_from_config(deck: &Deck, base_dir: &std::path::Path, project: &cra
             }
             "theme" => {}
             "title" => t.title = e.value.to_string(),
+            "author" => t.meta.author = e.value.to_string(),
+            "description" => t.meta.description = e.value.to_string(),
+            "event" => t.meta.event = e.value.to_string(),
+            "date" => match crate::lir::Date::parse(e.value) {
+                Some(d) => t.meta.date = Some(d),
+                None => bad(diags, "a date like `2026-12-05`"),
+            },
             "aspect" => match e.value {
                 "16:9" => t.canvas = Size { w: 1280.0, h: 720.0 },
                 "4:3" => t.canvas = Size { w: 960.0, h: 720.0 },

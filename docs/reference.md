@@ -98,6 +98,10 @@ accent: #c8102e
 | `koma` | 記法のバージョン。今は `1` | なし（警告） |
 | `theme` | テーマ。`default`・`plain`・`paper`・`dark`・`github`・`lab`、テーマファイルのパス、または[名前で探せる](#テーマを名前で探す)テーマ（[テーマ](#テーマ)） | `default` |
 | `title` | デッキのタイトル（PDF の文書タイトル、HTML の `<title>`） | ファイル名 |
+| `author` | 作者（PDF の作成者、HTML の `<meta name="author">`） | なし |
+| `description` | 説明（PDF の主題、HTML の `<meta name="description">`） | なし |
+| `event` | 発表した場（PDF のキーワード、HTML の `<meta name="koma:event">`） | なし |
+| `date` | 発表日 `YYYY-MM-DD`（PDF の作成日、HTML の `<meta name="koma:date">`） | なし |
 | `aspect` | `16:9`（1280×720）または `4:3`（960×720） | `16:9` |
 | `accent` | アクセント色 `#rrggbb` | テーマによる |
 | `bg` | 背景色 | テーマによる |

@@ -12,6 +12,7 @@ use std::sync::Arc;
 pub struct LDeck {
     pub size: Size,
     pub title: String,
+    pub meta: Meta,
     pub slides: Vec<LSlide>,
 }
 
@@ -87,4 +88,56 @@ pub struct PGlyph {
     pub dy: f32,
     /// Byte range of the cluster in `GlyphRun::text`.
     pub range: Range<usize>,
+}
+
+/// What the front matter says about the deck, beyond its title.
+#[derive(Clone, Debug, Default)]
+pub struct Meta {
+    pub author: String,
+    pub description: String,
+    /// Where it was given.
+    pub event: String,
+    pub date: Option<Date>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Date {
+    pub year: u16,
+    pub month: u8,
+    pub day: u8,
+}
+
+impl Date {
+    /// `YYYY-MM-DD`.
+    pub fn parse(s: &str) -> Option<Date> {
+        let mut it = s.trim().splitn(3, '-');
+        let (y, m, d) = (it.next()?, it.next()?, it.next()?);
+        if y.len() != 4 || m.len() != 2 || d.len() != 2 {
+            return None;
+        }
+        let (year, month, day) = (y.parse().ok()?, m.parse().ok()?, d.parse().ok()?);
+        let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+        let days = [31, if leap { 29 } else { 28 }, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+        (1..=12).contains(&month).then_some(())?;
+        (1..=days[month as usize - 1]).contains(&day).then_some(())?;
+        Some(Date { year, month, day })
+    }
+
+    pub fn iso(&self) -> String {
+        format!("{:04}-{:02}-{:02}", self.year, self.month, self.day)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Date;
+
+    #[test]
+    fn dates_are_checked() {
+        assert_eq!(Date::parse("2026-12-05").map(|d| d.iso()).as_deref(), Some("2026-12-05"));
+        assert!(Date::parse("2024-02-29").is_some());
+        for bad in ["2026-02-29", "2026-13-01", "2026-1-05", "12/05/2026", "2026-12-00"] {
+            assert!(Date::parse(bad).is_none(), "{bad}");
+        }
+    }
 }

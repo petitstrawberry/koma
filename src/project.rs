@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 pub const FILE: &str = "koma.toml";
 
 /// Deck settings that belong to one deck and make no sense shared.
-const PER_DECK: &[&str] = &["koma", "title"];
+const PER_DECK: &[&str] = &["koma", "title", "date", "description", "event"];
 
 #[derive(Default)]
 pub struct Project {

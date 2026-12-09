@@ -73,6 +73,18 @@ pub fn pdf(deck: &LDeck, fonts: &Fonts, opts: &PdfOptions, diags: &mut Diags) ->
     if !deck.title.is_empty() {
         md = md.title(deck.title.clone());
     }
+    if !deck.meta.author.is_empty() {
+        md = md.authors(vec![deck.meta.author.clone()]);
+    }
+    if !deck.meta.description.is_empty() {
+        md = md.description(deck.meta.description.clone());
+    }
+    if !deck.meta.event.is_empty() {
+        md = md.keywords(vec![deck.meta.event.clone()]);
+    }
+    if let Some(d) = deck.meta.date {
+        md = md.creation_date(krilla::metadata::DateTime::new(d.year).month(d.month).day(d.day));
+    }
     doc.set_metadata(md);
     if expanded > 0 {
         diags.note(None, format!("pdf: {expanded} build steps were expanded into extra pages{}", if opts.handout { "" } else { " (use --handout for one page per slide)" }));

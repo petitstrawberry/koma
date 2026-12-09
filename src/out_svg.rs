@@ -203,6 +203,14 @@ pub fn html(deck: &LDeck, fonts: &Fonts) -> String {
     let notes: Vec<String> = deck.slides.iter().map(|s| serde_json::to_string(&s.notes).unwrap()).collect();
     let mut html = String::from(PLAYER_HTML);
     html = html.replace("{{TITLE}}", &esc(&deck.title));
+    let m = &deck.meta;
+    let mut meta = String::new();
+    for (name, v) in [("author", m.author.clone()), ("description", m.description.clone()), ("koma:event", m.event.clone()), ("koma:date", m.date.map(|d| d.iso()).unwrap_or_default())] {
+        if !v.is_empty() {
+            write!(meta, "\n<meta name=\"{name}\" content=\"{}\">", esc(&v)).unwrap();
+        }
+    }
+    html = html.replace("{{META}}", &meta);
     html = html.replace("{{RATIO}}", &f(deck.size.w / deck.size.h));
     html = html.replace("{{DEFS}}", &glyph_defs(fonts, &set));
     html = html.replace("{{SLIDES}}", &slides);
@@ -213,7 +221,7 @@ pub fn html(deck: &LDeck, fonts: &Fonts) -> String {
 const PLAYER_HTML: &str = r##"<!doctype html>
 <html lang="ja"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>{{TITLE}}</title>
+<title>{{TITLE}}</title>{{META}}
 <style>
 html,body{margin:0;height:100%;background:#16171a;overflow:hidden;font-family:system-ui,sans-serif}
 #stage{position:absolute;inset:0;display:flex;align-items:center;justify-content:center}
