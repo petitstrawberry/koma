@@ -44,7 +44,7 @@ koma が読むのは 1 ファイルではなくフォルダの木（デッキの
 
 - **実装：** libgit2（Rust の `git2`。libgit2 と OpenSSL はソースからビルドして同梱）。koma と同じ Rust のライブラリに含め、まとめて 1 つの XCFramework にする。git は koma の CLI には要らないので、koma 本体とは別のクレート（アプリ用のコア）に置き、そこから koma を呼ぶ
 - **通信：** HTTPS だけ。SSH は使わない
-- **ログイン（実装済み）：** GitHub の Device Flow。アプリがコードを出し、github.com（同じ端末でもほかの端末でもよい）で入力して許可する。koma 用の OAuth App を 1 つ登録して使う。Device Flow はクライアントシークレットが要らないので、アプリにも外にも秘密を置かずに済む
+- **ログイン（実装済み）：** GitHub の Device Flow。アプリがコードを出し、github.com（同じ端末でもほかの端末でもよい）で入力して許可する。コードが出るとアプリがコードをコピーし、github.com のページをアプリ内のブラウザ（`ASWebAuthenticationSession`。Safari とログイン状態を共有）で開き、許可されたら閉じる。koma 用の OAuth App を 1 つ登録して使う。Device Flow はクライアントシークレットが要らないので、アプリにも外にも秘密を置かずに済む
 - **ログイン（案）：** 「GitHub でログイン」をタップ → アプリ内のブラウザ（`ASWebAuthenticationSession`）で許可 → アプリに戻って完了、のほうが手数は少ない。ただし GitHub はコードをトークンに換えるときに PKCE を使ってもクライアントシークレットを求める（2025 年 7 月の PKCE 対応後も同じ）ので、交換だけをする関数（Cloudflare Workers など）を置いて運用することになる。置くかどうかは未定。以下はこの案のための記述を含む
   - スコープは `repo`（非公開を含め、ユーザーが触れるリポジトリを読み書きできる）。OAuth App ではリポジトリ単位に絞れない。Working Copy などの git アプリと同じ
   - 戻り先は `koma://oauth/callback`。`state` と PKCE で、途中で差し替えられていないことを確かめる
@@ -78,8 +78,10 @@ koma が読むのは 1 ファイルではなくフォルダの木（デッキの
 - libgit2 の TLS は iOS では Apple の Security フレームワーク（証明書は OS の信頼ストア）。OpenSSL は git2 が iOS で引き込むのでビルドするが、使わない
 - アプリ：Device Flow のログイン、トークンはキーチェーン、コミットの作者は GitHub の非公開用アドレス。clone は一覧に 1 つのフォルダとして並び、見出しにブランチと未コミット・未 push の数。開いている Deck は git の前に保存し、同期の後に読み直す
 - シミュレータで確かめた：公開リポジトリの clone（進み具合つき）、ログインなしの非公開リポジトリは 404（GitHub は非公開リポジトリの存在を隠す）、編集→コミット、削除のときの警告
+- 実機（iPhone 16 Pro、iOS 27.2）で確かめた：アプリからのログイン、非公開の `koma_test` の clone、編集→コミット→同期。同期ではサーバー側に先に入っていたコミットの上に積み直して push し、履歴は一直線、作者は非公開用アドレスになった
+- 実機で見つかった不具合：同期の fetch と push で、トークンを渡す回数を通しで数えていたため、push でトークンを渡さず失敗した。接続ごとに数え直すよう直した。ローカルの bare リポジトリは認証を求めないのでテストで見逃していた。GitHub 相手に clone→コミット→同期する試験（手で実行、`github_sync`）を足し、直す前は失敗・直した後は通ることを確かめた
 
-まだ確かめていないこと：アプリからのログインと push・pull・衝突（GitHub 相手）、リフレッシュトークンでの更新（Device Flow のトークンをシークレットなしで更新できるか）、実機での動作。
+まだ確かめていないこと：Deck を開いたままの pull、衝突（GitHub 相手）、リフレッシュトークンでの更新（Device Flow のトークンをシークレットなしで更新できるか）、iPad。
 
 ## 4. 画面
 
@@ -91,8 +93,8 @@ koma が読むのは 1 ファイルではなくフォルダの木（デッキの
 ## 進める順
 
 1. koma のライブラリ化（`Session`、ファイルに書かない API、探索パスを引数に）。CLI と `koma watch` をその上に載せ替える — 済み（`src/lib.rs`）。プラグインの時間の上限も `Session` で設定できる
-2. UniFFI と XCFramework。最小の SwiftUI アプリでデッキを開いてプレビューする（実機でサンドボックスの中の動作と速さを確かめる） — シミュレータで済み。アプリは別リポジトリ [petitstrawberry/koma-app](https://github.com/petitstrawberry/koma-app)（非公開。Nix＋Tuist、コアは koma をリビジョンで固定）。実機はまだ
-3. ログインと git（clone・fetch・コミット・push、push が拒否されたときの rebase） — 実装済み。GitHub 相手の確認はまだ
+2. UniFFI と XCFramework。最小の SwiftUI アプリでデッキを開いてプレビューする（実機でサンドボックスの中の動作と速さを確かめる） — シミュレータと実機で済み。アプリは別リポジトリ [petitstrawberry/koma-app](https://github.com/petitstrawberry/koma-app)（非公開。Nix＋Tuist、コアは koma をリビジョンで固定）。初回起動時に koma の `examples/` のツアーと紹介の Deck を置く
+3. ログインと git（clone・fetch・コミット・push、push が拒否されたときの rebase） — 実装済み。実機で GitHub 相手の push まで確認。pull と衝突はまだ
 4. エディタの色付けと診断、画像の追加
 
 アプリは別リポジトリ（Swift）にし、koma のリリースの XCFramework を使う。
