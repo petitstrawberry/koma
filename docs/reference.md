@@ -26,6 +26,7 @@
 koma build <deck.md> [-o DIR] [--pdf] [--html] [--svg] [--png] [--json] [--handout] [--force]
 koma check <deck.md>
 koma watch <deck.md> [-o DIR] [出力形式] [--port N]
+koma new <deck.md> [--theme NAME]
 ```
 
 | コマンド | 内容 |
@@ -33,6 +34,7 @@ koma watch <deck.md> [-o DIR] [出力形式] [--port N]
 | `build` | デッキをビルドする。出力形式を指定しない場合は PDF・HTML・JSON |
 | `check` | 診断だけを表示する。何も書き出さない |
 | `watch` | ファイルが変わるたびにビルドし直し、出力を `http://127.0.0.1:8000/` で配信する |
+| `new` | 新しいデッキのファイルを書き出す。`--theme` でテーマを指定できる。既存のファイルは上書きしない |
 
 | オプション | 内容 |
 |:--|:--|

@@ -38,48 +38,40 @@ PNG を書き出すには `rsvg-convert`（librsvg）が必要です。Nix 版�
 
 ## Quick Start
 
-`deck.md` を作ります。
+```sh
+koma new talk.md            # 新しいデッキを作る（--theme github などでテーマを指定）
+koma watch talk.md          # 保存するたびにビルドし、http://127.0.0.1:8000/ で表示
+```
 
-````md
+`koma new` が書き出すファイルです。
+
+```md
 ---
 koma: 1
-title: はじめてのスライド
+title: talk
+theme: default
 ---
 
 --- title
 
-# はじめてのスライド
+# talk
 
 名前
 
 ---
 
-## 今日の話
+## はじめに
 
-- Markdown で書く
-- 数式も書ける: $e^{i\pi} + 1 = 0$
-- 出典は UAX #14[^uax14] のように付ける
-
-[^uax14]: Unicode Line Breaking Algorithm (UAX #14), https://www.unicode.org/reports/tr14/
-
----
-
-## コード
-
-```rust {hl="2"}
-fn main() {
-    println!("hello");
-}
+- 箇条書きはこのように書きます
+- 数式は $E = mc^2$ のように書けます
 ```
-````
 
-ビルドします。
+できあがったら書き出します。
 
 ```sh
-koma build deck.md          # out/deck.pdf, out/deck.html, out/deck.layout.json
-koma build deck.md --png    # out/png/deck-01-0.png, ...
-koma check deck.md          # 診断だけを表示
-koma watch deck.md          # 保存するたびにビルドし、http://127.0.0.1:8000/ で表示
+koma build talk.md          # out/talk.pdf, out/talk.html, out/talk.layout.json
+koma build talk.md --png    # out/png/talk-01-0.png, ...
+koma check talk.md          # 診断だけを表示
 ```
 
 HTML は 1 ファイルで完結する発表用のページです。→ キーやクリックで進み、N キーで発表者ノートを表示します。

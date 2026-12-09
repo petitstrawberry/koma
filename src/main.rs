@@ -35,13 +35,16 @@ struct Args {
     handout: bool,
     force: bool,
     port: u16,
+    theme: Option<String>,
 }
 
 const FORMATS: &[&str] = &["pdf", "html", "svg", "png", "json"];
 
 fn usage() -> ExitCode {
     eprintln!(
-        "usage: koma <build|check|watch> <deck.md> [-o DIR] [--pdf] [--html] [--svg] [--png] [--json] [--handout] [--force] [--port N]\n\n\
+        "usage: koma <build|check|watch> <deck.md> [-o DIR] [--pdf] [--html] [--svg] [--png] [--json] [--handout] [--force] [--port N]\n\
+       koma new <deck.md> [--theme NAME]\n\n\
+         new     write a new deck to start from\n\
          build   compile the deck (default outputs: pdf, html, json)\n\
          check   report diagnostics only\n\
          watch   rebuild on every change and serve the HTML, which reloads itself\n\
@@ -55,13 +58,14 @@ fn usage() -> ExitCode {
 fn parse_args() -> Option<Args> {
     let mut it = std::env::args().skip(1);
     let cmd = it.next()?;
-    let mut a = Args { cmd, input: PathBuf::new(), out: None, formats: vec![], handout: false, force: false, port: 8000 };
+    let mut a = Args { cmd, input: PathBuf::new(), out: None, formats: vec![], handout: false, force: false, port: 8000, theme: None };
     while let Some(x) = it.next() {
         match x.as_str() {
             "-o" => a.out = Some(PathBuf::from(it.next()?)),
             "--handout" => a.handout = true,
             "--force" => a.force = true,
             "--port" => a.port = it.next()?.parse().ok()?,
+            "--theme" => a.theme = Some(it.next()?),
             f if f.starts_with("--") && FORMATS.contains(&&f[2..]) => a.formats.push(f[2..].to_string()),
             f if f.starts_with('-') => return None,
             f => a.input = PathBuf::from(f),
@@ -81,8 +85,66 @@ fn main() -> ExitCode {
     match args.cmd.as_str() {
         "build" | "check" => compile(&args, false).code,
         "watch" => watch::run(&args),
+        "new" => new_deck(&args),
         _ => usage(),
     }
+}
+
+/// The deck `koma new` writes: short enough to keep as it is or replace.
+fn template(title: &str, theme: &str) -> String {
+    format!(
+        "---\n\
+         koma: {}\n\
+         title: {title}\n\
+         theme: {theme}\n\
+         ---\n\
+         \n\
+         --- title\n\
+         \n\
+         # {title}\n\
+         \n\
+         名前\n\
+         \n\
+         ---\n\
+         \n\
+         ## はじめに\n\
+         \n\
+         - 箇条書きはこのように書きます\n\
+         - 数式は $E = mc^2$ のように書けます\n\
+         \n\
+         ::: notes\n\
+         発表者ノート（HTML で N キー）。書き方は https://github.com/petitstrawberry/koma/blob/main/docs/reference.md\n\
+         :::\n",
+        theme::KOMA_SYNTAX
+    )
+}
+
+fn new_deck(args: &Args) -> ExitCode {
+    let theme = args.theme.as_deref().unwrap_or("default");
+    if !theme::THEMES.contains(&theme) {
+        eprintln!("error: there is no theme `{theme}`\n  = hint: {}", source::hint_for(theme, theme::THEMES));
+        return ExitCode::from(1);
+    }
+    let path = &args.input;
+    let title = path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+    let file = std::fs::OpenOptions::new().write(true).create_new(true).open(path);
+    let mut file = match file {
+        Ok(f) => f,
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+            eprintln!("error: {} already exists; koma new never overwrites a file", path.display());
+            return ExitCode::from(1);
+        }
+        Err(e) => {
+            eprintln!("error: cannot write {}: {e}", path.display());
+            return ExitCode::from(1);
+        }
+    };
+    if let Err(e) = std::io::Write::write_all(&mut file, template(&title, theme).as_bytes()) {
+        eprintln!("error: cannot write {}: {e}", path.display());
+        return ExitCode::from(1);
+    }
+    eprintln!("wrote {}\nnext: koma watch {}", path.display(), path.display());
+    ExitCode::SUCCESS
 }
 
 /// The result of one compilation.
@@ -249,4 +311,27 @@ fn shares_key(a: &LSlide, b: &LSlide) -> bool {
     let mut found = false;
     b.root.walk(&mut |n, _| found |= n.key.as_ref().map_or(false, |k| ka.contains(k)));
     found
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The template must build cleanly under every theme.
+    #[test]
+    fn template_builds_without_diagnostics() {
+        let dir = std::env::temp_dir().join(format!("koma-new-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for th in theme::THEMES {
+            let input = dir.join(format!("talk-{th}.md"));
+            let _ = std::fs::remove_file(&input);
+            let a = Args { cmd: "new".into(), input: input.clone(), out: None, formats: vec![], handout: false, force: false, port: 0, theme: Some(th.to_string()) };
+            assert_eq!(new_deck(&a), ExitCode::SUCCESS);
+            assert_eq!(new_deck(&a), ExitCode::from(1), "must not overwrite");
+            let c = Args { cmd: "check".into(), ..a };
+            let o = compile(&c, false);
+            assert!(o.log.contains("0 error(s), 0 warning(s)"), "{th}: {}", o.log);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
