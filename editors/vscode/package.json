@@ -1,8 +1,8 @@
 {
   "name": "koma",
   "displayName": "koma",
-  "description": "Highlighting, snippets and completion for koma slide decks: slide separators with layouts, ::: components and {attributes} on top of Markdown",
-  "version": "0.2.0",
+  "description": "Highlighting, snippets, completion, hints and diagnostics for koma slide decks, from koma's own language server",
+  "version": "0.3.0",
   "publisher": "petitstrawberry",
   "license": "MIT OR Apache-2.0",
   "repository": {
@@ -10,13 +10,13 @@
     "url": "https://github.com/petitstrawberry/koma"
   },
   "engines": {
-    "vscode": "^1.80.0"
+    "vscode": "^1.82.0"
   },
   "categories": [
     "Programming Languages",
     "Snippets"
   ],
-  "main": "./extension.js",
+  "main": "./dist/extension.js",
   "activationEvents": [
     "onLanguage:markdown"
   ],
@@ -43,9 +43,27 @@
           "type": "string",
           "default": "koma",
           "scope": "machine-overridable",
-          "markdownDescription": "The `koma` command that completion asks (`koma complete`). A name on `PATH` or a full path."
+          "markdownDescription": "The `koma` command; the extension runs `koma lsp`. A name on `PATH` or a full path."
         }
       }
-    }
+    },
+    "commands": [
+      {
+        "command": "koma.restart",
+        "title": "koma: Restart Language Server"
+      }
+    ]
+  },
+  "scripts": {
+    "build": "esbuild src/extension.js --bundle --platform=node --format=cjs --external:vscode --minify --outfile=dist/extension.js",
+    "vscode:prepublish": "npm run build",
+    "package": "cp ../../LICENSE-MIT ../../LICENSE-APACHE . && vsce package"
+  },
+  "dependencies": {
+    "vscode-languageclient": "^9.0.1"
+  },
+  "devDependencies": {
+    "@vscode/vsce": "^3.2.0",
+    "esbuild": "^0.24.0"
   }
 }

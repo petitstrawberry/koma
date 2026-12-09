@@ -1,6 +1,8 @@
 # koma for VS Code
 
-koma のデッキ（Markdown）に、koma の記法の色付け・スニペット・補完を足します。Markdown の拡張として動くので、プレビューなど Markdown の機能はそのまま使えます。数式（`$...$`）の色付けは VS Code 組み込みの Markdown Math が行います。
+koma のデッキ（Markdown）に、koma の記法の色付け・スニペットと、補完・ヒント・エラー表示を足します。Markdown の拡張として動くので、プレビューなど Markdown の機能はそのまま使えます。数式（`$...$`）の色付けは VS Code 組み込みの Markdown Math が行います。
+
+## 色付けとスニペット
 
 - `--- レイアウト {属性}`：スライドの区切り、レイアウト名、属性
 - `::: 名前 {属性}`：コンポーネント。組み込み（`columns`・`callout`・`notes` など）とプラグイン（`chart.bar` など）で色を分ける
@@ -10,33 +12,42 @@ koma のデッキ（Markdown）に、koma の記法の色付け・スニペッ�
 
 コードブロック・インラインコード・数式の中は色付けしません。
 
-## 補完
+## 補完・ヒント・エラー表示
 
-前書きに `koma:` がある Markdown で働きます。
+koma 本体の言語サーバー（`koma lsp`）に接続して動きます。前書きに `koma:` がある Markdown だけが対象で、ほかの Markdown には何も出しません。
 
-| 場所 | 候補 |
+| 機能 | 内容 |
 |:--|:--|
-| 前書き | 設定のキー、`theme`・`aspect`・`paginate`・`draft` の値 |
-| `--- ` の後ろ | レイアウト名 |
-| `::: ` の後ろ | コンポーネント名。`koma.toml` から見つかるプラグインのもの（`chart.bar` など）も出ます |
-| `:: ` の後ろ | canvas に置くもの（`box`・`text`・`arrow`・`line`） |
-| `{` の中 | その要素が受け取るフラグと属性、`kind=`・`align=` の値 |
-| `![…](` の後ろ | デッキのフォルダにある画像 |
+| エラー表示 | ビルドと同じ診断を、入力のたびに該当箇所へ波線で出します。保存していない内容が対象です |
+| 補完 | 前書きの設定と値、レイアウト名、コンポーネント名（プラグインのものも含む）、canvas に置くもの、`{…}` の中のフラグ・属性・値、画像のパス |
+| ヒント | レイアウト名・コンポーネント名・属性・設定にカーソルを合わせると、その説明を出します |
+| アウトライン | スライドを、番号・タイトル・レイアウト名の一覧で出します |
 
-候補は `koma` コマンドに問い合わせて得ています（`koma complete`）。そのため、候補に出るものは手元の koma がそのまま受け付けるものです。`koma complete` のある版の koma が必要です。`koma` が見つからない場合や古い場合は、候補が出ないだけでエラーにはなりません。
+候補とヒントは、ビルドのときに検査するのと同じ表から作っています。そのため、候補に出るものは手元の koma がそのまま受け付けます。説明の文は、koma の診断と同じく英語です。
 
-`koma` が `PATH` にない場合は、設定 `koma.path` にコマンドのパスを書きます。Dock などから起動した VS Code は、シェルの `PATH` を引き継がないことがあります。
+`koma lsp` のある版の koma が必要です。`koma` が `PATH` にない場合は、設定 `koma.path` にコマンドのパスを書きます。Dock などから起動した VS Code は、シェルの `PATH` を引き継がないことがあります。
 
 ```json
 { "koma.path": "/Users/you/.cargo/bin/koma" }
 ```
 
+koma を更新したあとは、コマンドパレットの「koma: Restart Language Server」でサーバーを起動し直せます。
+
 ## インストール
 
-このフォルダを拡張機能のフォルダにリンクして、VS Code を再読み込みします。
+Node.js が必要です。このフォルダで `.vsix` を作り、VS Code にインストールします。
 
 ```sh
-ln -s "$PWD" ~/.vscode/extensions/petitstrawberry.koma-0.2.0
+npm install
+npm run package
+code --install-extension koma-0.3.0.vsix
 ```
 
-VS Code Insiders なら `~/.vscode-insiders/extensions` です。`.vsix` にするなら `npx @vscode/vsce package`。
+VS Code Insiders では `code-insiders` を使います。
+
+開発中は、ビルドしたうえでこのフォルダを拡張機能のフォルダにリンクする方法もあります。
+
+```sh
+npm install && npm run build
+ln -s "$PWD" ~/.vscode/extensions/petitstrawberry.koma-0.3.0
+```
