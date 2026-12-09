@@ -13,6 +13,7 @@ mod out_json;
 mod out_pdf;
 mod out_svg;
 mod parse;
+mod project;
 mod sem;
 mod source;
 mod text;
@@ -99,12 +100,14 @@ fn main() -> ExitCode {
 }
 
 /// The deck `koma new` writes: short enough to keep as it is or replace.
-fn template(title: &str, theme: &str) -> String {
+/// Without a theme the deck takes the one its `koma.toml` names, or the default.
+fn template(title: &str, theme: Option<&str>) -> String {
+    let theme = theme.map(|t| format!("theme: {t}\n")).unwrap_or_default();
     format!(
         "---\n\
          koma: {}\n\
          title: {title}\n\
-         theme: {theme}\n\
+         {theme}\
          ---\n\
          \n\
          --- title\n\
@@ -128,40 +131,71 @@ fn template(title: &str, theme: &str) -> String {
 }
 
 /// `koma theme`: the built-in themes, or one of them as a file.
+/// `koma theme`: the themes a deck here can name, or one of them as a file.
 fn theme_cmd(name: Option<&str>) -> ExitCode {
+    let project = match project::load(Path::new(".")) {
+        Ok(p) => p,
+        Err(e) => {
+            eprintln!("error: {e}");
+            return ExitCode::from(1);
+        }
+    };
+    let found = theme_file::named_in(&project.theme_dirs);
+    let about = |text: &str| text.lines().next().and_then(|l| l.strip_prefix("# ")).unwrap_or("").to_string();
     let Some(name) = name else {
         for (n, text) in theme_file::BUILTIN {
-            let about = text.lines().next().and_then(|l| l.strip_prefix("# ")).unwrap_or("");
-            println!("{n:8} {about}");
+            println!("{n:10} {}", about(text));
+        }
+        for (n, p) in &found {
+            let text = std::fs::read_to_string(p).unwrap_or_default();
+            println!("{n:10} {}  ({})", about(&text), p.display());
         }
         eprintln!("\nkoma theme NAME > my.toml writes one out; then theme: ./my.toml in the deck");
         return ExitCode::SUCCESS;
     };
-    match theme_file::BUILTIN.iter().find(|(n, _)| *n == name) {
-        Some((_, text)) => {
-            print!("{text}");
-            ExitCode::SUCCESS
-        }
-        None => {
-            eprintln!("error: there is no theme `{name}`\n  = hint: {}", source::hint_for(name, theme::THEMES));
-            ExitCode::from(1)
+    if let Some((_, text)) = theme_file::BUILTIN.iter().find(|(n, _)| *n == name) {
+        print!("{text}");
+        return ExitCode::SUCCESS;
+    }
+    if let Some((_, p)) = found.iter().find(|(n, _)| n == name) {
+        match std::fs::read_to_string(p) {
+            Ok(text) => {
+                print!("{text}");
+                return ExitCode::SUCCESS;
+            }
+            Err(e) => {
+                eprintln!("error: cannot read {}: {e}", p.display());
+                return ExitCode::from(1);
+            }
         }
     }
+    let mut names: Vec<&str> = theme::THEMES.to_vec();
+    names.extend(found.iter().map(|(n, _)| n.as_str()));
+    eprintln!("error: there is no theme `{name}`\n  = hint: {}", source::hint_for(name, &names));
+    ExitCode::from(1)
 }
 
 fn new_deck(args: &Args) -> ExitCode {
-    let theme = args.theme.as_deref().unwrap_or("default");
+    let theme = args.theme.as_deref();
     let path = &args.input;
-    if theme_file::is_path(theme) {
-        // The deck names the file relative to itself.
-        let dir = path.parent().map(Path::to_path_buf).unwrap_or_default();
-        if !dir.join(theme).is_file() {
-            eprintln!("error: there is no theme file {}\n  = hint: a theme file is named relative to the deck", dir.join(theme).display());
-            return ExitCode::from(1);
+    let dir = path.parent().map(Path::to_path_buf).unwrap_or_default();
+    if let Some(theme) = theme {
+        if theme_file::is_path(theme) {
+            // The deck names the file relative to itself.
+            if !dir.join(theme).is_file() {
+                eprintln!("error: there is no theme file {}\n  = hint: a theme file is named relative to the deck", dir.join(theme).display());
+                return ExitCode::from(1);
+            }
+        } else if !theme::THEMES.contains(&theme) {
+            let dirs = project::load(&dir).map(|p| p.theme_dirs).unwrap_or_default();
+            if theme_file::find_named(theme, &dirs).is_none() {
+                let found = theme_file::named_in(&dirs);
+                let mut names: Vec<&str> = theme::THEMES.to_vec();
+                names.extend(found.iter().map(|(n, _)| n.as_str()));
+                eprintln!("error: there is no theme `{theme}`\n  = hint: {}", source::hint_for(theme, &names));
+                return ExitCode::from(1);
+            }
         }
-    } else if !theme::THEMES.contains(&theme) {
-        eprintln!("error: there is no theme `{theme}`\n  = hint: {}", source::hint_for(theme, theme::THEMES));
-        return ExitCode::from(1);
     }
     let title = path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
     let file = std::fs::OpenOptions::new().write(true).create_new(true).open(path);
@@ -212,7 +246,15 @@ fn compile(args: &Args, live: bool) -> Outcome {
     // Front end
     let deck = parse::parse(&src, &mut diags);
     let base_dir = args.input.parent().map(Path::to_path_buf).unwrap_or_default();
-    let (tokens, theme_files) = theme::tokens_from_config(&deck, &base_dir, &mut diags);
+    let project = match project::load(&base_dir) {
+        Ok(p) => p,
+        Err(e) => {
+            diags.error(None, e);
+            project::Project::default()
+        }
+    };
+    inputs.extend(project::find(&base_dir));
+    let (tokens, theme_files) = theme::tokens_from_config(&deck, &base_dir, &project, &mut diags);
     inputs.extend(theme_files);
     let mut req = text::FontRequest {
         sans: tokens.font.clone(),
@@ -227,6 +269,10 @@ fn compile(args: &Args, live: bool) -> Outcome {
     if deck_fonts.is_dir() {
         inputs.push(deck_fonts.clone());
         req.dirs.push(deck_fonts);
+    }
+    for d in project.font_dirs.iter().filter(|d| d.is_dir()) {
+        inputs.push(d.clone());
+        req.dirs.push(d.clone());
     }
     inputs.extend(req.regular_file.iter().chain(&req.bold_file).cloned());
     if let Some(v) = std::env::var_os("KOMA_FONT_PATH") {
@@ -371,6 +417,28 @@ mod tests {
             assert!(o.log.contains("0 error(s), 0 warning(s)"), "{th}: {}", o.log);
         }
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A deck takes the nearest koma.toml's settings and themes, and its own front matter wins.
+    #[test]
+    fn decks_share_a_koma_toml() {
+        let root = std::env::temp_dir().join(format!("koma-shared-{}", std::process::id()));
+        let deck_dir = root.join("slides/20261209");
+        std::fs::create_dir_all(&deck_dir).unwrap();
+        std::fs::create_dir_all(root.join("styles")).unwrap();
+        std::fs::write(root.join("koma.toml"), "[deck]\ntheme = \"talk\"\naspect = \"16:9\"\npaginate = false\n\n[paths]\nthemes = [\"styles\"]\n").unwrap();
+        std::fs::write(root.join("styles/talk.toml"), "base = \"lab\"\n").unwrap();
+        let input = deck_dir.join("index.md");
+        std::fs::write(&input, "---\nkoma: 1\naspect: 4:3\n---\n\n## x\n").unwrap();
+        let a = Args { cmd: "build".into(), input, out: Some(root.join("out")), formats: vec!["json".into()], handout: false, force: false, port: 0, theme: None };
+        let o = compile(&a, false);
+        assert!(o.log.contains("0 error(s), 0 warning(s)"), "{}", o.log);
+        assert!(o.log.contains("talk.toml, based on lab (built-in)"), "{}", o.log);
+        assert!(o.inputs.iter().any(|p| p.ends_with("koma.toml")) && o.inputs.iter().any(|p| p.ends_with("styles/talk.toml")));
+        let j: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(root.join("out/index.layout.json")).unwrap()).unwrap();
+        assert_eq!(j["canvas"]["w"].as_f64(), Some(960.0), "the deck's aspect wins");
+        assert!(!j["slides"][0]["tree"].to_string().contains("\"text\":\"1\""), "koma.toml's paginate = false applies");
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     /// A floated figure narrows the blocks beside it and only those.

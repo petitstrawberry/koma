@@ -278,16 +278,45 @@ impl ThemeError {
 }
 
 /// Applies the theme `name` to `t`, its `base` first. Relative paths are taken
-/// from `dir`. Every file read is added to `files`.
-pub fn load(name: &str, dir: &Path, t: &mut Tokens, files: &mut Vec<PathBuf>) -> Result<(), ThemeError> {
+/// from `dir`; a bare name is a built-in theme, or `NAME.toml` in one of
+/// `dirs`. Every file read is added to `files`. Returns where each theme
+/// came from, the deck's own first.
+pub fn load(name: &str, dir: &Path, dirs: &[PathBuf], t: &mut Tokens, files: &mut Vec<PathBuf>) -> Result<Vec<String>, ThemeError> {
     let mut chain = Vec::new();
-    load_into(name, dir, t, files, &mut chain)?;
+    load_into(name, dir, dirs, t, files, &mut chain)?;
     // Code colours and callouts follow the background.
     t.dark = t.bg.contrast(Color::WHITE) > t.bg.contrast(Color { r: 0, g: 0, b: 0 });
-    Ok(())
+    Ok(chain)
 }
 
-fn load_into(name: &str, dir: &Path, t: &mut Tokens, files: &mut Vec<PathBuf>, chain: &mut Vec<String>) -> Result<(), ThemeError> {
+/// `NAME.toml` in the first of `dirs` that has it.
+pub fn find_named(name: &str, dirs: &[PathBuf]) -> Option<PathBuf> {
+    dirs.iter().map(|d| d.join(format!("{name}.toml"))).find(|p| p.is_file())
+}
+
+/// The themes in `dirs`, by name; a name in an earlier directory hides later ones.
+pub fn named_in(dirs: &[PathBuf]) -> Vec<(String, PathBuf)> {
+    let mut out: Vec<(String, PathBuf)> = Vec::new();
+    for d in dirs {
+        let mut here: Vec<(String, PathBuf)> = std::fs::read_dir(d)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.extension().is_some_and(|x| x == "toml"))
+            .filter_map(|p| Some((p.file_stem()?.to_string_lossy().to_string(), p)))
+            .collect();
+        here.sort();
+        for (n, p) in here {
+            if !out.iter().any(|(m, _)| *m == n) {
+                out.push((n, p));
+            }
+        }
+    }
+    out
+}
+
+fn load_into(name: &str, dir: &Path, dirs: &[PathBuf], t: &mut Tokens, files: &mut Vec<PathBuf>, chain: &mut Vec<String>) -> Result<(), ThemeError> {
     let (label, text, here) = if is_path(name) {
         // `a/./b.toml` reads badly in messages; drop the `.` parts.
         let path: PathBuf = dir.join(name).components().filter(|c| !matches!(c, std::path::Component::CurDir)).collect();
@@ -296,13 +325,30 @@ fn load_into(name: &str, dir: &Path, t: &mut Tokens, files: &mut Vec<PathBuf>, c
         let here = path.parent().map(Path::to_path_buf).unwrap_or_default();
         (path.display().to_string(), text, here)
     } else {
-        match BUILTIN.iter().find(|(n, _)| *n == name) {
-            Some((_, text)) => (format!("themes/{name}.toml"), text.to_string(), dir.to_path_buf()),
-            None => {
-                let names: Vec<&str> = BUILTIN.iter().map(|(n, _)| *n).collect();
+        let builtin = BUILTIN.iter().find(|(n, _)| *n == name);
+        let found = find_named(name, dirs);
+        match (builtin, found) {
+            (Some(_), Some(p)) => {
+                return Err(ThemeError {
+                    message: format!("{} has the name of the built-in theme `{name}`", p.display()),
+                    hint: Some("rename the file; to start from the built-in one, write `base = \"".to_string() + name + "\"` in it"),
+                });
+            }
+            (Some((_, text)), None) => (format!("{name} (built-in)"), text.to_string(), dir.to_path_buf()),
+            (None, Some(path)) => {
+                let text = std::fs::read_to_string(&path).map_err(|e| ThemeError::new(format!("cannot read theme {}: {e}", path.display())))?;
+                files.push(path.clone());
+                let here = path.parent().map(Path::to_path_buf).unwrap_or_default();
+                (path.display().to_string(), text, here)
+            }
+            (None, None) => {
+                let mut names: Vec<String> = BUILTIN.iter().map(|(n, _)| n.to_string()).collect();
+                names.extend(named_in(dirs).into_iter().map(|(n, _)| n));
+                let names: Vec<&str> = names.iter().map(String::as_str).collect();
+                let looked = if dirs.is_empty() { String::new() } else { format!("; looked for `{name}.toml` in {}", dirs.iter().map(|d| d.display().to_string()).collect::<Vec<_>>().join(", ")) };
                 return Err(ThemeError {
                     message: format!("there is no theme `{name}`"),
-                    hint: Some(format!("{}; a theme file is named by its path, like `./styles/talk.toml`", crate::source::hint_for(name, &names))),
+                    hint: Some(format!("{}{looked}; a theme file can also be named by its path, like `./styles/talk.toml`", crate::source::hint_for(name, &names))),
                 });
             }
         }
@@ -314,14 +360,14 @@ fn load_into(name: &str, dir: &Path, t: &mut Tokens, files: &mut Vec<PathBuf>, c
     chain.push(label.clone());
     let file: ThemeFile = toml::from_str(&text).map_err(|e| ThemeError::new(describe(&label, &text, &e)))?;
     if let Some(base) = &file.base {
-        load_into(base, &here, t, files, chain)?;
+        load_into(base, &here, dirs, t, files, chain)?;
     }
     file.apply(t, &here);
     Ok(())
 }
 
 /// `path:line:column: message`, from a TOML error.
-fn describe(label: &str, text: &str, e: &toml::de::Error) -> String {
+pub fn describe(label: &str, text: &str, e: &toml::de::Error) -> String {
     let msg = e.message().trim_end();
     match e.span() {
         Some(r) => {
@@ -342,7 +388,7 @@ mod tests {
     fn builtin_themes_parse() {
         for (name, _) in BUILTIN {
             let mut t = Tokens::default();
-            assert!(load(name, Path::new("."), &mut t, &mut Vec::new()).is_ok(), "{name}");
+            assert!(load(name, Path::new("."), &[], &mut t, &mut Vec::new()).is_ok(), "{name}");
         }
         assert_eq!(BUILTIN.iter().map(|(n, _)| *n).collect::<Vec<_>>(), crate::theme::THEMES);
     }
@@ -352,9 +398,9 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("koma-theme-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let write = |n: &str, s: &str| std::fs::write(dir.join(n), s).unwrap();
-        let err = |n: &str| match load(n, &dir, &mut Tokens::default(), &mut Vec::new()) {
+        let err = |n: &str| match load(n, &dir, &[], &mut Tokens::default(), &mut Vec::new()) {
             Err(e) => e.message,
-            Ok(()) => panic!("{n} should fail"),
+            Ok(_) => panic!("{n} should fail"),
         };
         write("typo.toml", "[colors]\naccnet = \"#000000\"\n");
         let m = err("typo.toml");
@@ -368,7 +414,7 @@ mod tests {
         assert!(err("nosuch").contains("there is no theme"));
         write("child.toml", "base = \"lab\"\n[colors]\naccent = \"#123456\"\n");
         let mut t = Tokens::default();
-        load("child.toml", &dir, &mut t, &mut Vec::new()).ok().unwrap();
+        load("child.toml", &dir, &[], &mut t, &mut Vec::new()).ok().unwrap();
         assert!(t.header_band && t.accent == Color::hex("#123456").unwrap());
         std::fs::create_dir_all(dir.join("sub")).unwrap();
         write(
@@ -377,7 +423,7 @@ mod tests {
         );
         let mut t = Tokens::default();
         let mut files = Vec::new();
-        load("./sub/more.toml", &dir, &mut t, &mut files).ok().unwrap();
+        load("./sub/more.toml", &dir, &[], &mut t, &mut files).ok().unwrap();
         let gh = Palette::GitHub.colors();
         assert_eq!(t.code_colors.keyword, Color::hex("#111111").unwrap());
         assert_eq!(t.code_colors.string, gh.string);

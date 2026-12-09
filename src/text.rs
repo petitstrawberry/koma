@@ -157,7 +157,7 @@ impl Fonts {
             None => {
                 let id = pair(&sans_list).ok_or_else(|| {
                     format!(
-                        "none of these fonts is installed: {}\n  searched `fonts/` next to the deck, KOMA_FONT_PATH and the system fonts\n  hint: install Noto Sans CJK (e.g. `fonts-noto-cjk`), put font files in `fonts/` next to the deck, or name an installed family with `font: ...` in the deck settings",
+                        "none of these fonts is installed: {}\n  searched `fonts/` next to the deck, `[paths] fonts` in koma.toml, KOMA_FONT_PATH and the system fonts\n  hint: install Noto Sans CJK (e.g. `fonts-noto-cjk`), put font files in `fonts/` next to the deck, or name an installed family with `font: ...` in the deck settings",
                         sans_list.join(", ")
                     )
                 })?;

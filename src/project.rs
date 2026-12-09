@@ -1,0 +1,137 @@
+//! Settings shared by the decks under one folder (`koma.toml`), and where
+//! named themes are looked for.
+//!
+//! A deck uses the nearest `koma.toml` in its folder or above. Its `[deck]`
+//! table gives defaults for the deck settings, which the deck's own front
+//! matter overrides. A theme named rather than given by path is looked for in
+//! `[paths] themes`, then `KOMA_THEME_PATH`, then `~/.config/koma/themes`.
+
+use serde::Deserialize;
+use std::path::{Path, PathBuf};
+
+pub const FILE: &str = "koma.toml";
+
+/// Deck settings that belong to one deck and make no sense shared.
+const PER_DECK: &[&str] = &["koma", "title"];
+
+#[derive(Default)]
+pub struct Project {
+    /// The `koma.toml` in use, if any.
+    pub file: Option<PathBuf>,
+    /// Defaults for the deck settings, as `key`, `value`; font file paths are
+    /// already resolved against the file.
+    pub deck: Vec<(String, String)>,
+    /// Where to look for `NAME.toml` when a theme is named.
+    pub theme_dirs: Vec<PathBuf>,
+    /// Extra folders to look for fonts in, after the deck's own `fonts/`.
+    pub font_dirs: Vec<PathBuf>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+struct File {
+    #[serde(default)]
+    deck: toml::Table,
+    #[serde(default)]
+    paths: Paths,
+    plugins: Option<toml::Table>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+struct Paths {
+    #[serde(default)]
+    themes: Vec<String>,
+    #[serde(default)]
+    fonts: Vec<String>,
+}
+
+/// The nearest `koma.toml` in `dir` or a folder above it.
+pub fn find(dir: &Path) -> Option<PathBuf> {
+    let start = std::fs::canonicalize(if dir.as_os_str().is_empty() { Path::new(".") } else { dir }).ok()?;
+    start.ancestors().map(|d| d.join(FILE)).find(|p| p.is_file())
+}
+
+/// koma's own folder for themes (and, later, plugins) of this user:
+/// `$XDG_CONFIG_HOME/koma`, else `~/.config/koma`.
+pub fn user_dir() -> Option<PathBuf> {
+    match std::env::var_os("XDG_CONFIG_HOME").filter(|v| !v.is_empty()) {
+        Some(x) => Some(PathBuf::from(x).join("koma")),
+        None => std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config/koma")),
+    }
+}
+
+/// The settings for a deck in `dir`. Errors name the file and the line.
+pub fn load(dir: &Path) -> Result<Project, String> {
+    let mut p = Project::default();
+    if let Some(path) = find(dir) {
+        let text = std::fs::read_to_string(&path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+        let file: File = toml::from_str(&text).map_err(|e| crate::theme_file::describe(&path.display().to_string(), &text, &e))?;
+        let here = path.parent().map(Path::to_path_buf).unwrap_or_default();
+        if file.plugins.is_some() {
+            return Err(format!("{}: `[plugins]` is not supported yet", path.display()));
+        }
+        for (key, value) in &file.deck {
+            if PER_DECK.contains(&key.as_str()) {
+                return Err(format!("{}: `{key}` belongs in each deck's front matter, not in [deck]", path.display()));
+            }
+            let mut v = match value {
+                toml::Value::String(s) => s.clone(),
+                toml::Value::Integer(i) => i.to_string(),
+                toml::Value::Float(f) => f.to_string(),
+                toml::Value::Boolean(b) => b.to_string(),
+                toml::Value::Array(a) if a.iter().all(|x| x.is_str()) => a.iter().filter_map(|x| x.as_str()).collect::<Vec<_>>().join(", "),
+                _ => return Err(format!("{}: `{key}` in [deck] expects a string, a number, true or false", path.display())),
+            };
+            // Paths in this file are relative to it, not to each deck.
+            if matches!(key.as_str(), "font-regular" | "font-bold") || (key == "theme" && crate::theme_file::is_path(&v)) {
+                v = here.join(&v).display().to_string();
+            }
+            p.deck.push((key.clone(), v));
+        }
+        p.theme_dirs.extend(file.paths.themes.iter().map(|d| here.join(d)));
+        p.font_dirs.extend(file.paths.fonts.iter().map(|d| here.join(d)));
+        p.file = Some(path);
+    }
+    if let Some(v) = std::env::var_os("KOMA_THEME_PATH") {
+        p.theme_dirs.extend(std::env::split_paths(&v).filter(|d| !d.as_os_str().is_empty()));
+    }
+    if let Some(u) = user_dir() {
+        p.theme_dirs.push(u.join("themes"));
+    }
+    Ok(p)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn nearest_file_and_its_paths() {
+        let root = std::env::temp_dir().join(format!("koma-project-{}", std::process::id()));
+        let deck = root.join("slides/20261209");
+        std::fs::create_dir_all(&deck).unwrap();
+        std::fs::write(
+            root.join(FILE),
+            "[deck]\ntheme = \"lab\"\naspect = \"4:3\"\nfont = [\"A\", \"B\"]\nfont-size = 28\npaginate = false\nfont-regular = \"fonts/R.otf\"\n\n[paths]\nthemes = [\"styles\"]\n",
+        )
+        .unwrap();
+        let p = load(&deck).unwrap();
+        let root = std::fs::canonicalize(&root).unwrap();
+        assert_eq!(p.file, Some(root.join(FILE)));
+        let get = |k: &str| p.deck.iter().find(|(x, _)| x == k).map(|(_, v)| v.clone()).unwrap();
+        assert_eq!(get("theme"), "lab");
+        assert_eq!(get("font"), "A, B");
+        assert_eq!(get("font-size"), "28");
+        assert_eq!(get("paginate"), "false");
+        assert_eq!(get("font-regular"), root.join("fonts/R.otf").display().to_string());
+        assert_eq!(p.theme_dirs[0], root.join("styles"));
+        std::fs::write(root.join(FILE), "[deck]\ntitle = \"x\"\n").unwrap();
+        assert!(load(&deck).err().unwrap().contains("front matter"));
+        std::fs::write(root.join(FILE), "[plugins]\nqr = \"qr.wasm\"\n").unwrap();
+        assert!(load(&deck).err().unwrap().contains("not supported yet"));
+        std::fs::write(root.join(FILE), "[pahts]\n").unwrap();
+        assert!(load(&deck).err().unwrap().contains("koma.toml:1:"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}

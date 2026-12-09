@@ -131,43 +131,77 @@ impl Default for Tokens {
 
 const CONFIG_KEYS: &[&str] = &["koma", "theme", "title", "aspect", "accent", "bg", "fg", "font-size", "paginate", "font", "font-mono", "font-math", "font-serif", "font-regular", "font-bold"];
 
-/// The deck's tokens, and the theme files they were read from.
-pub fn tokens_from_config(deck: &Deck, base_dir: &std::path::Path, diags: &mut Diags) -> (Tokens, Vec<PathBuf>) {
+/// One deck setting: from the deck's front matter (with its place in the
+/// source), or from the `koma.toml` it shares with other decks.
+struct Setting<'a> {
+    key: &'a str,
+    value: &'a str,
+    span: Option<Span>,
+    from: Option<&'a std::path::Path>,
+}
+
+impl Setting<'_> {
+    fn error<'d>(&self, diags: &'d mut Diags, msg: String) -> &'d mut crate::source::Diag {
+        match self.from {
+            Some(f) => diags.error(None, format!("{}: {msg}", f.display())),
+            None => diags.error(self.span, msg),
+        }
+    }
+}
+
+/// The deck's tokens, and the files they were read from (theme files).
+/// Settings in `koma.toml` apply unless the deck's front matter sets the same key.
+pub fn tokens_from_config(deck: &Deck, base_dir: &std::path::Path, project: &crate::project::Project, diags: &mut Diags) -> (Tokens, Vec<PathBuf>) {
     let mut t = Tokens::default();
     let mut files = Vec::new();
+    let mut settings: Vec<Setting> = project
+        .deck
+        .iter()
+        .filter(|(k, _)| !deck.config.iter().any(|e| e.key == *k))
+        .map(|(k, v)| Setting { key: k, value: v, span: None, from: project.file.as_deref() })
+        .collect();
+    settings.extend(deck.config.iter().map(|e| Setting { key: &e.key, value: &e.value, span: Some(e.span), from: None }));
+    if let Some(f) = &project.file {
+        diags.note(None, format!("settings: {}", f.display()));
+    }
     // The theme sets defaults that the other keys then override, wherever they stand.
-    for e in deck.config.iter().filter(|e| e.key == "theme") {
-        if let Err(err) = crate::theme_file::load(&e.value, base_dir, &mut t, &mut files) {
-            let d = diags.error(e.span, err.message);
-            if let Some(h) = err.hint {
-                d.hint(h);
+    for e in settings.iter().filter(|e| e.key == "theme") {
+        match crate::theme_file::load(e.value, base_dir, &project.theme_dirs, &mut t, &mut files) {
+            Ok(chain) => {
+                diags.note(None, format!("theme: {}", chain.join(", based on ")));
+            }
+            Err(err) => {
+                let d = e.error(diags, err.message);
+                if let Some(h) = err.hint {
+                    d.hint(h);
+                }
             }
         }
     }
-    for e in &deck.config {
+    for e in &settings {
         let bad = |diags: &mut Diags, expect: &str| {
-            diags.error(e.span, format!("`{}` expects {expect}, got `{}`", e.key, e.value));
+            e.error(diags, format!("`{}` expects {expect}, got `{}`", e.key, e.value));
         };
-        match e.key.as_str() {
+        match e.key {
             "koma" => {
                 if e.value != KOMA_SYNTAX {
                     match e.value.parse::<u32>() {
                         Ok(v) if v > 1 => {
-                            diags.error(e.span, format!("this deck is written for koma syntax {v}; this koma reads syntax {KOMA_SYNTAX}")).hint("update koma");
+                            e.error(diags, format!("this deck is written for koma syntax {v}; this koma reads syntax {KOMA_SYNTAX}")).hint("update koma");
                         }
                         _ => bad(diags, "the syntax version, `1`"),
                     }
                 }
             }
             "theme" => {}
-            "title" => t.title = e.value.clone(),
-            "aspect" => match e.value.as_str() {
+            "title" => t.title = e.value.to_string(),
+            "aspect" => match e.value {
                 "16:9" => t.canvas = Size { w: 1280.0, h: 720.0 },
                 "4:3" => t.canvas = Size { w: 960.0, h: 720.0 },
                 _ => bad(diags, "`16:9` or `4:3`"),
             },
-            "accent" | "bg" | "fg" => match Color::hex(&e.value) {
-                Some(c) => match e.key.as_str() {
+            "accent" | "bg" | "fg" => match Color::hex(e.value) {
+                Some(c) => match e.key {
                     "accent" => t.accent = c,
                     "bg" => t.bg = c,
                     _ => t.fg = c,
@@ -183,13 +217,13 @@ pub fn tokens_from_config(deck: &Deck, base_dir: &std::path::Path, diags: &mut D
                 }
                 _ => bad(diags, "a size in px"),
             },
-            "paginate" => match e.value.as_str() {
+            "paginate" => match e.value {
                 "true" => t.paginate = true,
                 "false" => t.paginate = false,
                 _ => bad(diags, "`true` or `false`"),
             },
-            "font-regular" => t.font_regular = Some(base_dir.join(&e.value)),
-            "font-bold" => t.font_bold = Some(base_dir.join(&e.value)),
+            "font-regular" => t.font_regular = Some(base_dir.join(e.value)),
+            "font-bold" => t.font_bold = Some(base_dir.join(e.value)),
             "font" | "font-mono" | "font-math" | "font-serif" => {
                 let list: Vec<String> = e.value.split(',').map(|f| f.trim().trim_matches('"').to_string()).filter(|f| !f.is_empty()).collect();
                 if list.is_empty() {
@@ -205,7 +239,7 @@ pub fn tokens_from_config(deck: &Deck, base_dir: &std::path::Path, diags: &mut D
                 }
             }
             k => {
-                diags.error(e.span, format!("unknown deck setting `{k}`")).hint(hint_for(k, CONFIG_KEYS));
+                e.error(diags, format!("unknown deck setting `{k}`")).hint(hint_for(k, CONFIG_KEYS));
             }
         }
     }
