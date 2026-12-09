@@ -323,6 +323,8 @@ pub struct Style {
     /// Background behind the run (inline code, highlights).
     pub bg: Option<Color>,
     pub underline: bool,
+    /// Baseline shift in px, up positive (citation markers sit below).
+    pub rise: f32,
 }
 
 #[derive(Clone, Debug)]
@@ -834,7 +836,7 @@ pub fn paint(fonts: &Fonts, para: &Para, r: Rect) -> (Vec<Prim>, ParaLayout) {
                     size: style.size,
                     color: style.color,
                     x: start_pen + x0,
-                    y: r.y + line.baseline,
+                    y: r.y + line.baseline - style.rise,
                     glyphs: pg[a..b]
                         .iter()
                         .map(|(gl, p)| PGlyph { id: gl.id, pen: *p - x0, adv: gl.adv, dx: gl.dx, dy: gl.dy, range: (gl.cluster - s0)..(gl.cluster_end - s0) })

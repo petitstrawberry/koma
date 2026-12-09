@@ -21,13 +21,13 @@ pub fn runs(lang: Option<&str>, line: &str, size: f32, fg: Color) -> Vec<Run> {
         None => "\u{0}",
     };
     let col = |hex: &str| Color::hex(hex).unwrap();
-    let (c_kw, c_str, c_com, c_num, c_ty) = (col("#a626a4"), col("#2c7a2c"), col("#666870"), col("#b76b01"), col("#2a6fb0"));
+    let (c_kw, c_str, c_com, c_num, c_ty) = (col("#a626a4"), col("#2c7a2c"), col("#666870"), col("#975400"), col("#2a6fb0"));
     let mut out: Vec<Run> = Vec::new();
     let push = |out: &mut Vec<Run>, text: &str, color: Color, bold: bool| {
         if text.is_empty() {
             return;
         }
-        let style = Style { font: if bold { FontId::MonoBold } else { FontId::Mono }, size, color, bg: None, underline: false };
+        let style = Style { font: if bold { FontId::MonoBold } else { FontId::Mono }, size, color, bg: None, underline: false, rise: 0.0 };
         if let Some(last) = out.last_mut() {
             if last.style == style {
                 last.text.push_str(text);
@@ -38,6 +38,11 @@ pub fn runs(lang: Option<&str>, line: &str, size: f32, fg: Color) -> Vec<Run> {
     };
     if line.is_empty() {
         push(&mut out, " ", fg, false);
+        return out;
+    }
+    // Prose-like blocks (Markdown, terminal output) are shown as they are.
+    if matches!(lang, None | Some("md" | "markdown" | "text" | "txt" | "plain" | "console" | "output")) {
+        push(&mut out, line, fg, false);
         return out;
     }
     let mut i = 0;

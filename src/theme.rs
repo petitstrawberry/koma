@@ -225,13 +225,31 @@ impl<'a> Builder<'a> {
                 }
             }
         }
-        let content = (def.build)(self, s).pad(self.t.pad);
+        let mut content = (def.build)(self, s).pad(self.t.pad);
+        if !s.refs.is_empty() {
+            // The references take the bottom of the slide; the content gets the rest.
+            content.boxm.pad.bottom = 14.0;
+            content.frame.flex = true;
+            content.frame.grow = true;
+            let st = Style { color: if self.fg == Color::WHITE { self.fg } else { self.t.muted }, ..self.style(FontId::Sans, self.t.small) };
+            let notes: Vec<Node> = s
+                .refs
+                .iter()
+                .map(|(n, text)| {
+                    let mut runs = vec![Run::new(format!("[{n}] "), st.clone())];
+                    runs.extend(self.runs(text, &st));
+                    Node::new(Role::Footnote, Kind::Text(para(runs, TextAlign::Left, 1.3)))
+                })
+                .collect();
+            let foot = Node::vstack(Role::Group, 2.0, notes).pad(Edges { top: 0.0, right: 120.0, bottom: 24.0, left: self.t.pad.left });
+            content = Node::vstack(Role::Group, 0.0, vec![content, foot]);
+        }
         let mut root = Node::new(Role::Slide, Kind::Layer { h: Align::Stretch, v: Align::Stretch }).span(s.span);
         root.boxm.fill = Some(bg);
         root.children.push(content);
         let show_num = self.t.paginate && !s.attrs.has("nonum") && def.name != "title";
         if show_num {
-            let style = Style { font: FontId::Sans, size: self.t.small, color: if def.name == "section" { Color::WHITE } else { self.t.muted }, bg: None, underline: false };
+            let style = Style { font: FontId::Sans, size: self.t.small, color: if def.name == "section" { Color::WHITE } else { self.t.muted }, bg: None, underline: false, rise: 0.0 };
             let num = Node::new(Role::Decoration, Kind::Text(para(vec![Run::new(number.to_string(), style)], TextAlign::Right, 1.2)));
             let mut corner = Node::new(Role::Decoration, Kind::Layer { h: Align::End, v: Align::End }).pad(Edges { top: 0.0, right: 40.0, bottom: 26.0, left: 0.0 });
             corner.children.push(num);
@@ -381,7 +399,7 @@ impl<'a> Builder<'a> {
     }
 
     fn style(&self, font: FontId, size: f32) -> Style {
-        Style { font, size: size * self.scale, color: self.fg, bg: None, underline: false }
+        Style { font, size: size * self.scale, color: self.fg, bg: None, underline: false, rise: 0.0 }
     }
 
     fn text_node(&mut self, role: Role, text: &Inlines, style: Style, align: TextAlign, lh: f32, b: &Block) -> Node {
@@ -717,6 +735,11 @@ impl<'a> Builder<'a> {
                     let bg = if self.fg == Color::WHITE { None } else { Some(self.t.code_bg.mix(self.t.rule, 0.6)) };
                     out.push(Run::new(t.clone(), Style { font: FontId::Mono, size: st.size * 0.88, bg, ..st.clone() }));
                 }
+                Inline::Ref { num, .. } => {
+                    // Lowered `[n]`, joined to the word before it.
+                    let t = if *num == 0 { "\u{2060}[?]".to_string() } else { format!("\u{2060}[{num}]") };
+                    out.push(Run::new(t, Style { size: st.size * 0.62, rise: -st.size * 0.12, bg: None, underline: false, ..st.clone() }));
+                }
                 Inline::Link(c, _) => {
                     let s = Style { color: self.t.accent, underline: true, ..st.clone() };
                     self.runs_into(c, &s, out);
@@ -805,13 +828,11 @@ impl<'a> Builder<'a> {
         let mut kids = vec![head];
         kids.extend(self.blocks(children));
         self.t.body = saved;
-        let inner = Node::vstack(Role::Group, 10.0, kids);
-        let mut bar = Node::new(Role::Decoration, Kind::Shape { ellipse: false }).fill(color).radius(2.0);
+        let inner = Node::vstack(Role::Group, 8.0, kids).pad(Edges { top: 18.0, right: 26.0, bottom: 20.0, left: 22.0 });
+        // The bar is the box's left edge, running its full height.
+        let mut bar = Node::new(Role::Decoration, Kind::Shape { ellipse: false }).fill(color);
         bar.frame.w = Some(5.0);
-        Node::hstack(Role::Callout, 22.0, Align::Stretch, vec![bar, inner])
-            .fill(color.mix(Color::WHITE, 0.92))
-            .radius(10.0)
-            .pad(Edges { top: 18.0, right: 26.0, bottom: 18.0, left: 0.0 })
+        Node::hstack(Role::Callout, 0.0, Align::Stretch, vec![bar, inner]).fill(color.mix(Color::WHITE, 0.92))
     }
 
     fn c_fit(&mut self, _b: &Block, children: &[Block]) -> Node {

@@ -156,7 +156,11 @@ impl<'a> Engine<'a> {
         let flex = n.children.iter().filter(|c| Self::is_flexible(c)).count().max(1) as f32;
         for (i, c) in n.children.iter().enumerate() {
             if Self::is_flexible(c) {
-                sizes[i] = self.measure(c, iw, ih.map(|h| ((h - used) / flex).max(0.0)));
+                let avail = ih.map(|h| ((h - used) / flex).max(0.0));
+                sizes[i] = self.measure(c, iw, avail);
+                if c.frame.grow {
+                    sizes[i].h = sizes[i].h.max(avail.unwrap_or(0.0));
+                }
             }
         }
         sizes

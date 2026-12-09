@@ -125,8 +125,10 @@ pub fn parse(src: &SourceFile, diags: &mut Diags) -> Deck {
         diags.error(None, "a code fence is never closed").hint("add a closing ``` line");
     }
 
+    let mut defs: Vec<RefDef> = Vec::new();
     for (s, e, layout, attrs, sp) in pending {
-        let body = &lines[s..e.min(lines.len())];
+        let body = take_ref_defs(&lines[s..e.min(lines.len())], &mut defs, src, diags);
+        let body = &body[..];
         // A slide made only of blank lines at the very start (e.g. the deck begins
         // with `--- title`) is not a slide.
         if body.iter().all(|l| l.is_blank()) && layout.is_none() && attrs.span.is_none() {
@@ -147,11 +149,148 @@ pub fn parse(src: &SourceFile, diags: &mut Diags) -> Deck {
             _ => true,
         });
         let end = body.last().map_or(sp.end, |l| l.off + l.text.len());
-        let mut slide = Slide { layout, attrs, blocks, notes, span: Span::new(sp.start, end.max(sp.end)), steps: 0 };
+        let mut slide = Slide { layout, attrs, blocks, notes, span: Span::new(sp.start, end.max(sp.end)), steps: 0, refs: Vec::new() };
         assign_steps(&mut slide, diags);
         deck.slides.push(slide);
     }
+    number_refs(&mut deck, defs, diags);
     deck
+}
+
+// ---------------------------------------------------------------------------
+// References
+//
+// `[^label]` cites; `[^label]: text` on a line of its own defines, anywhere in
+// the deck. Numbers follow the order of first citation across the deck, and
+// every slide that cites a reference lists it at its foot.
+
+struct RefDef {
+    label: String,
+    text: Inlines,
+    span: Span,
+    used: bool,
+}
+
+/// `[^label]: text` → (label, offset of text, text)
+fn ref_def_line(t: &str) -> Option<(&str, usize, &str)> {
+    let rest = t.strip_prefix("[^")?;
+    let close = rest.find("]:")?;
+    let label = &rest[..close];
+    if label.is_empty() || label.contains(char::is_whitespace) || label.contains(']') {
+        return None;
+    }
+    let after = &rest[close + 2..];
+    let lead = after.len() - after.trim_start().len();
+    Some((label, 2 + close + 2 + lead, after.trim()))
+}
+
+/// Takes definition lines out of a slide's lines (outside code fences),
+/// leaving blank lines in their place.
+fn take_ref_defs<'a>(lines: &[Line<'a>], defs: &mut Vec<RefDef>, src: &SourceFile, diags: &mut Diags) -> Vec<Line<'a>> {
+    let mut out = Vec::with_capacity(lines.len());
+    let mut fence: Option<(char, usize)> = None;
+    for &l in lines {
+        let t = l.trimmed();
+        if let Some((c, n)) = fence {
+            if t.starts_with(c) && t.chars().take_while(|&x| x == c).count() >= n && t.trim_start_matches(c).trim().is_empty() {
+                fence = None;
+            }
+        } else if let Some(f) = fence_open(t) {
+            fence = Some(f);
+        } else if let Some((label, at, text)) = ref_def_line(t) {
+            let toff = l.off + (l.text.len() - t.len()) + at;
+            let text = parse_inlines(text, toff, diags);
+            if let Some(prev) = defs.iter().find(|d| d.label == label) {
+                let first = src.line_of(prev.span.start);
+                diags.error(l.span(), format!("reference `{label}` is defined twice")).hint(format!("the first definition is on line {}", first + 1));
+            } else {
+                defs.push(RefDef { label: label.to_string(), text, span: l.span(), used: false });
+            }
+            out.push(Line { text: "", off: l.off });
+            continue;
+        }
+        out.push(l);
+    }
+    out
+}
+
+fn number_refs(deck: &mut Deck, mut defs: Vec<RefDef>, diags: &mut Diags) {
+    let mut order: Vec<usize> = Vec::new(); // number - 1 → index into defs
+    for slide in &mut deck.slides {
+        let mut here: Vec<usize> = Vec::new();
+        let mut visit = |i: &mut Inline| {
+            if let Inline::Ref { label, span, num } = i {
+                match defs.iter().position(|d| d.label == *label) {
+                    Some(k) => {
+                        defs[k].used = true;
+                        let n = match order.iter().position(|&x| x == k) {
+                            Some(p) => p + 1,
+                            None => {
+                                order.push(k);
+                                order.len()
+                            }
+                        };
+                        *num = n;
+                        if !here.contains(&n) {
+                            here.push(n);
+                        }
+                    }
+                    None => {
+                        let names: Vec<&str> = defs.iter().map(|d| d.label.as_str()).collect();
+                        let d = diags.error(*span, format!("reference `{label}` is not defined"));
+                        match crate::source::closest(label, &names) {
+                            Some(c) => d.hint(format!("did you mean `{c}`?")),
+                            None => d.hint(format!("add a line `[^{label}]: text` anywhere in the deck")),
+                        };
+                    }
+                }
+            }
+        };
+        for b in &mut slide.blocks {
+            walk_block(b, &mut visit);
+        }
+        here.sort();
+        slide.refs = here.into_iter().map(|n| (n, defs[order[n - 1]].text.clone())).collect();
+    }
+    for d in defs.iter().filter(|d| !d.used) {
+        diags.warn(d.span, format!("reference `{}` is never cited", d.label)).hint(format!("cite it with `[^{}]`", d.label));
+    }
+}
+
+fn walk_block(b: &mut Block, f: &mut impl FnMut(&mut Inline)) {
+    match &mut b.kind {
+        BlockKind::Heading { text, .. } | BlockKind::Paragraph(text) | BlockKind::Leaf { text, .. } => walk_inlines(text, f),
+        BlockKind::List { items, .. } => {
+            for it in items {
+                walk_inlines(&mut it.content, f);
+                for c in &mut it.children {
+                    walk_block(c, f);
+                }
+            }
+        }
+        BlockKind::Table { rows, .. } => {
+            for r in rows {
+                for c in &mut r.cells {
+                    walk_inlines(c, f);
+                }
+            }
+        }
+        BlockKind::Quote(c) | BlockKind::Container { children: c, .. } => {
+            for b in c {
+                walk_block(b, f);
+            }
+        }
+        BlockKind::Code { .. } | BlockKind::Figure { .. } | BlockKind::Rule | BlockKind::Math { .. } => {}
+    }
+}
+
+fn walk_inlines(inl: &mut Inlines, f: &mut impl FnMut(&mut Inline)) {
+    for i in inl {
+        match i {
+            Inline::Strong(c) | Inline::Emph(c) | Inline::Span(c, _) | Inline::Link(c, _) => walk_inlines(c, f),
+            _ => f(i),
+        }
+    }
 }
 
 fn unquote(s: &str) -> &str {
@@ -643,6 +782,7 @@ fn starts_block(t: &str) -> bool {
         || list_marker(t).is_some()
         || t.starts_with("<!--")
         || t.starts_with("$$")
+        || ref_def_line(t).is_some()
 }
 
 /// In Japanese a line break inside a paragraph is not a space.
@@ -662,7 +802,7 @@ pub fn is_cjk(c: char) -> bool {
 fn last_char(inl: &Inlines) -> Option<char> {
     match inl.last()? {
         Inline::Text(t) | Inline::Code(t) => t.chars().last(),
-        Inline::Math { .. } => Some('x'),
+        Inline::Math { .. } | Inline::Ref { .. } => Some('x'),
         Inline::Strong(c) | Inline::Emph(c) | Inline::Span(c, _) | Inline::Link(c, _) => last_char(c),
     }
 }
@@ -670,7 +810,7 @@ fn last_char(inl: &Inlines) -> Option<char> {
 fn first_char(inl: &Inlines) -> Option<char> {
     match inl.first()? {
         Inline::Text(t) | Inline::Code(t) => t.chars().next(),
-        Inline::Math { .. } => Some('x'),
+        Inline::Math { .. } | Inline::Ref { .. } => Some('x'),
         Inline::Strong(c) | Inline::Emph(c) | Inline::Span(c, _) | Inline::Link(c, _) => first_char(c),
     }
 }
@@ -973,6 +1113,17 @@ pub fn parse_inlines(s: &str, off: usize, diags: &mut Diags) -> Inlines {
                 }
             }
         }
+        if c == b'[' && s[i..].starts_with("[^") {
+            if let Some(len) = s[i + 2..].find(']') {
+                let label = &s[i + 2..i + 2 + len];
+                if !label.is_empty() && !label.contains(char::is_whitespace) {
+                    flush(&mut buf, &mut out);
+                    out.push(Inline::Ref { label: label.to_string(), span: Span::new(off + i, off + i + 2 + len + 1), num: 0 });
+                    i += 2 + len + 1;
+                    continue;
+                }
+            }
+        }
         if c == b'[' {
             if let Some(close) = find_close_bracket(&s[i..]) {
                 let label = &s[i + 1..i + close];
@@ -1174,4 +1325,29 @@ fn parse_line_set(seg: &str, n: usize) -> Result<Vec<usize>, String> {
         out.extend(a..=b);
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn text(b: &Block) -> String {
+        match &b.kind {
+            BlockKind::Paragraph(t) => plain_text(t),
+            _ => unreachable!(),
+        }
+    }
+
+    #[test]
+    fn refs_are_numbered_across_the_deck() {
+        let src = SourceFile::new("t.md", "a[^x] b[^y]\n\n[^y]: Y\n\n---\n\nc[^z] d[^x]\n\n```\n[^q]: in code\n```\n\n[^x]: X\n[^z]: Z\n");
+        let mut d = Diags::default();
+        let deck = parse(&src, &mut d);
+        assert!(!d.has_errors());
+        assert_eq!(text(&deck.slides[0].blocks[0]), "a[1] b[2]");
+        assert_eq!(text(&deck.slides[1].blocks[0]), "c[3] d[1]");
+        let listed: Vec<usize> = deck.slides[1].refs.iter().map(|r| r.0).collect();
+        assert_eq!(listed, vec![1, 3]);
+        assert_eq!(plain_text(&deck.slides[1].refs[1].1), "Z");
+    }
 }

@@ -35,6 +35,8 @@ pub enum Role {
     DiagramNode,
     Connector,
     Label,
+    /// A reference at the foot of a slide.
+    Footnote,
     /// A display formula.
     Formula,
     Decoration,
@@ -164,6 +166,8 @@ pub struct Frame {
     pub max_w: Option<f32>,
     /// Sized after its fixed siblings, from the height they leave (figures).
     pub flex: bool,
+    /// In a vertical stack, also stretch to all the height left over.
+    pub grow: bool,
 }
 
 #[derive(Clone, Debug, Default)]

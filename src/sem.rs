@@ -27,6 +27,8 @@ pub struct Slide {
     pub span: Span,
     /// Number of steps after the initial state; the slide has `steps + 1` frames.
     pub steps: u32,
+    /// References cited on this slide, by number: shown at its foot.
+    pub refs: Vec<(usize, Inlines)>,
 }
 
 #[derive(Debug, Default, Clone)]
@@ -146,6 +148,8 @@ pub enum Inline {
     Link(Inlines, String),
     /// `$...$`, or `$$...$$` for display style.
     Math { tex: String, display: bool },
+    /// `[^label]`; `num` is its deck-wide number (0 if undefined).
+    Ref { label: String, span: Span, num: usize },
 }
 
 pub fn plain_text(inl: &Inlines) -> String {
@@ -155,6 +159,7 @@ pub fn plain_text(inl: &Inlines) -> String {
             match i {
                 Inline::Text(t) | Inline::Code(t) => s.push_str(t),
                 Inline::Math { tex, .. } => s.push_str(tex),
+                Inline::Ref { num, .. } => s.push_str(&format!("[{num}]")),
                 Inline::Strong(c) | Inline::Emph(c) | Inline::Span(c, _) | Inline::Link(c, _) => go(c, s),
             }
         }
