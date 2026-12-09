@@ -103,6 +103,8 @@ fn prim(p: &Prim, out: &mut String, glyphs: &mut GlyphSet) {
             let mime = match img.format {
                 ImageFormat::Png => "image/png",
                 ImageFormat::Jpeg => "image/jpeg",
+                ImageFormat::Gif => "image/gif",
+                ImageFormat::Webp => "image/webp",
                 ImageFormat::Svg => "image/svg+xml",
             };
             let b64 = match &img.svg {

@@ -314,6 +314,8 @@ impl Ctx<'_> {
                 let im = match img.format {
                     ImageFormat::Png => Image::from_png(data, true),
                     ImageFormat::Jpeg => Image::from_jpeg(data, true),
+                    ImageFormat::Gif => Image::from_gif(data, true),
+                    ImageFormat::Webp => Image::from_webp(data, true),
                     ImageFormat::Svg => unreachable!("svg images carry a tree"),
                 };
                 if let (Ok(im), Some(sz)) = (im, Size::from_wh(r.w, r.h)) {

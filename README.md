@@ -109,7 +109,7 @@ Markdown → Semantic IR (sem.rs) → view tree (view.rs) → Layout IR (lir.rs)
 
 ## 未対応
 
-WASM コンポーネント、数式番号と `\tag`、長いインライン数式の途中での改行、PPTX、GIF・WebP 画像、両端揃え、ぶら下げ組み。
+WASM コンポーネント、数式番号と `\tag`、長いインライン数式の途中での改行、PPTX、両端揃え、ぶら下げ組み。
 
 ## ライセンス
 

@@ -194,6 +194,8 @@ pub struct ImageData {
 pub enum ImageFormat {
     Png,
     Jpeg,
+    Gif,
+    Webp,
     Svg,
 }
 

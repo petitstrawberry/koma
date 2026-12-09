@@ -815,8 +815,10 @@ impl<'a> Builder<'a> {
         let format = match imagesize::image_type(&bytes) {
             Ok(imagesize::ImageType::Png) => ImageFormat::Png,
             Ok(imagesize::ImageType::Jpeg) => ImageFormat::Jpeg,
+            Ok(imagesize::ImageType::Gif) => ImageFormat::Gif,
+            Ok(imagesize::ImageType::Webp) => ImageFormat::Webp,
             _ => {
-                self.diags.error(span, format!("`{path}` is not a PNG, JPEG or SVG image")).hint("other formats are not supported yet; convert the image to PNG");
+                self.diags.error(span, format!("`{path}` is not a PNG, JPEG, GIF, WebP or SVG image")).hint("convert the image to PNG");
                 return None;
             }
         };
