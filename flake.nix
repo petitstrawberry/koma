@@ -22,7 +22,10 @@
             postInstall = ''
               wrapProgram $out/bin/koma --prefix PATH : ${pkgs.lib.makeBinPath [ pkgs.librsvg ]}
             '';
-            meta.mainProgram = "koma";
+            meta = {
+              mainProgram = "koma";
+              license = with pkgs.lib.licenses; [ mit asl20 ];
+            };
           };
         in
         { default = koma; koma = koma; });

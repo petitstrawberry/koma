@@ -113,6 +113,8 @@ Markdown → Semantic IR (sem.rs) → view tree (view.rs) → Layout IR (lir.rs)
 
 WASM コンポーネント、数式番号と `\tag`、長いインライン数式の途中での改行、PPTX、GIF・WebP 画像、両端揃え、ぶら下げ組み、和欧間のアキ。
 
-## フォントのライセンス
+## ライセンス
 
-内蔵フォントのライセンスは [`fonts/README.md`](fonts/README.md) にあります。
+MIT と Apache-2.0 のデュアルライセンスです（[`LICENSE-MIT`](LICENSE-MIT)、[`LICENSE-APACHE`](LICENSE-APACHE)）。どちらかを選んで利用できます。
+
+内蔵フォントはそれぞれのライセンスに従います（[`fonts/README.md`](fonts/README.md)）。
