@@ -73,6 +73,8 @@ pub struct GlyphRun {
     pub y: f32,
     pub glyphs: Vec<PGlyph>,
     pub text: String,
+    /// Part of a formula: scripts are small by design.
+    pub math: bool,
 }
 
 #[derive(Clone)]

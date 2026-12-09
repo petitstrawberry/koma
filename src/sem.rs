@@ -78,6 +78,8 @@ pub enum BlockKind {
     Rule,
     /// `::: name {attrs}` ... `:::`
     Container { name: String, name_span: Span, children: Vec<Block> },
+    /// `$$ ... $$` on lines of its own.
+    Math { tex: String },
     /// `:: name {attrs} text`
     Leaf { name: String, name_span: Span, text: Inlines },
 }
@@ -93,6 +95,7 @@ impl BlockKind {
             BlockKind::Table { .. } => "table",
             BlockKind::Quote(_) => "quote",
             BlockKind::Rule => "rule",
+            BlockKind::Math { .. } => "formula",
             BlockKind::Container { .. } => "block",
             BlockKind::Leaf { .. } => "element",
         }
@@ -141,6 +144,8 @@ pub enum Inline {
     Code(String),
     Span(Inlines, Attrs),
     Link(Inlines, String),
+    /// `$...$`, or `$$...$$` for display style.
+    Math { tex: String, display: bool },
 }
 
 pub fn plain_text(inl: &Inlines) -> String {
@@ -149,6 +154,7 @@ pub fn plain_text(inl: &Inlines) -> String {
         for i in inl {
             match i {
                 Inline::Text(t) | Inline::Code(t) => s.push_str(t),
+                Inline::Math { tex, .. } => s.push_str(tex),
                 Inline::Strong(c) | Inline::Emph(c) | Inline::Span(c, _) | Inline::Link(c, _) => go(c, s),
             }
         }

@@ -8,6 +8,7 @@ mod highlight;
 mod layout;
 mod lint;
 mod lir;
+mod math;
 mod out_json;
 mod out_pdf;
 mod out_svg;
@@ -93,6 +94,8 @@ fn main() -> ExitCode {
     let mut req = text::FontRequest {
         sans: tokens.font.clone(),
         mono: tokens.font_mono.clone(),
+        math: tokens.font_math.clone(),
+        serif: tokens.font_serif.clone(),
         regular_file: tokens.font_regular.as_ref().map(|p| base_dir.join(p)),
         bold_file: tokens.font_bold.as_ref().map(|p| base_dir.join(p)),
         dirs: vec![],

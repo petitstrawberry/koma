@@ -413,6 +413,52 @@ fn parse_blocks(lines: &[Line], diags: &mut Diags, ctx: Ctx) -> Vec<Block> {
             }
         }
 
+        // Display math: `$$` ... `$$`, possibly over several lines.
+        if t.starts_with("$$") {
+            let mut tex = String::new();
+            // (offset in `tex`, offset in the source) for each line, to point errors into the deck.
+            let mut segs: Vec<(usize, usize)> = Vec::new();
+            let mut j = i;
+            let (mut seg, mut seg_off) = (&lt.text[2..], lt.off + 2);
+            let mut closed = None;
+            loop {
+                segs.push((tex.len(), seg_off));
+                if let Some(e) = seg.find("$$") {
+                    tex.push_str(&seg[..e]);
+                    closed = Some((&seg[e + 2..], seg_off + e + 2));
+                    break;
+                }
+                tex.push_str(seg);
+                tex.push('\n');
+                j += 1;
+                if j >= lines.len() || lines[j].is_blank() {
+                    break;
+                }
+                (seg, seg_off) = (lines[j].text, lines[j].off);
+            }
+            let Some((after, after_off)) = closed else {
+                diags.error(l.span(), "`$$` is never closed").hint("end the formula with `$$`; a blank line before it ends the formula");
+                i = j;
+                continue;
+            };
+            let (rest, attrs) = split_trailing_attrs(after, after_off, diags);
+            if !rest.trim().is_empty() {
+                diags.error(Span::new(after_off, after_off + after.len()), "text after the closing `$$`").hint("put a display formula on lines of its own, or use `$...$` inside the text");
+            }
+            let at = |p: usize| segs.iter().rev().find(|s| s.0 <= p).map_or(lt.off, |s| s.1 + (p - s.0));
+            if let Err(e) = crate::math::check(&tex) {
+                diags.error(Span::new(at(e.at.start), at(e.at.end.max(e.at.start))), format!("math: {}", e.msg));
+            }
+            out.push(Block {
+                kind: BlockKind::Math { tex: tex.trim().to_string() },
+                attrs: attrs.unwrap_or_default(),
+                span: Span::new(l.off, lines[j].span().end),
+                step: None,
+            });
+            i = j + 1;
+            continue;
+        }
+
         // Paragraph
         let mut j = i;
         let mut parts: Vec<Line> = Vec::new();
@@ -596,6 +642,7 @@ fn starts_block(t: &str) -> bool {
         || t.starts_with('>')
         || list_marker(t).is_some()
         || t.starts_with("<!--")
+        || t.starts_with("$$")
 }
 
 /// In Japanese a line break inside a paragraph is not a space.
@@ -615,6 +662,7 @@ pub fn is_cjk(c: char) -> bool {
 fn last_char(inl: &Inlines) -> Option<char> {
     match inl.last()? {
         Inline::Text(t) | Inline::Code(t) => t.chars().last(),
+        Inline::Math { .. } => Some('x'),
         Inline::Strong(c) | Inline::Emph(c) | Inline::Span(c, _) | Inline::Link(c, _) => last_char(c),
     }
 }
@@ -622,6 +670,7 @@ fn last_char(inl: &Inlines) -> Option<char> {
 fn first_char(inl: &Inlines) -> Option<char> {
     match inl.first()? {
         Inline::Text(t) | Inline::Code(t) => t.chars().next(),
+        Inline::Math { .. } => Some('x'),
         Inline::Strong(c) | Inline::Emph(c) | Inline::Span(c, _) | Inline::Link(c, _) => first_char(c),
     }
 }
@@ -888,6 +937,18 @@ pub fn parse_inlines(s: &str, off: usize, diags: &mut Diags) -> Inlines {
                 continue;
             }
         }
+        if c == b'$' {
+            if let Some((a, z, next)) = find_math(s, i) {
+                flush(&mut buf, &mut out);
+                let tex = &s[a..z];
+                if let Err(e) = crate::math::check(tex) {
+                    diags.error(Span::new(off + a + e.at.start, off + a + e.at.end.max(e.at.start)), format!("math: {}", e.msg));
+                }
+                out.push(Inline::Math { tex: tex.to_string(), display: s[i..].starts_with("$$") });
+                i = next;
+                continue;
+            }
+        }
         if c == b'*' && s[i..].starts_with("**") {
             if let Some(end) = s[i + 2..].find("**") {
                 if end > 0 {
@@ -947,6 +1008,41 @@ pub fn parse_inlines(s: &str, off: usize, diags: &mut Diags) -> Inlines {
     out
 }
 
+/// `$...$` (pandoc's rules: no space inside the dollars, no digit right
+/// after the closing one, so "$5 and $10" stays text) or `$$...$$`.
+/// Returns the formula's byte range and where the text resumes.
+fn find_math(s: &str, i: usize) -> Option<(usize, usize, usize)> {
+    let b = s.as_bytes();
+    let display = s[i..].starts_with("$$");
+    let start = i + if display { 2 } else { 1 };
+    let first = s[start..].chars().next()?;
+    if !display && (first.is_whitespace() || first == '$') {
+        return None;
+    }
+    let mut j = start;
+    while j < b.len() {
+        match b[j] {
+            b'\\' => j += 2,
+            b'$' if display => {
+                if s[j..].starts_with("$$") && j > start {
+                    return Some((start, j, j + 2));
+                }
+                return None;
+            }
+            b'$' => {
+                let before = s[..j].chars().next_back().unwrap_or(' ');
+                let after = s[j + 1..].chars().next();
+                if !before.is_whitespace() && !after.map_or(false, |c| c.is_ascii_digit()) {
+                    return Some((start, j, j + 1));
+                }
+                j += 1;
+            }
+            _ => j += 1,
+        }
+    }
+    None
+}
+
 fn find_close_bracket(s: &str) -> Option<usize> {
     let mut depth = 0;
     for (i, c) in s.char_indices() {
@@ -973,6 +1069,7 @@ fn block_plain(b: &Block) -> String {
         BlockKind::Figure { alt, .. } => alt.clone(),
         BlockKind::Table { rows, .. } => rows.iter().map(|r| r.cells.iter().map(plain_text).collect::<Vec<_>>().join(" | ")).collect::<Vec<_>>().join("\n"),
         BlockKind::Rule => String::new(),
+        BlockKind::Math { tex, .. } => tex.clone(),
     }
 }
 

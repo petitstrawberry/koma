@@ -7,7 +7,7 @@
 use crate::base::{Color, Edges, Size};
 use crate::sem::*;
 use crate::source::{hint_for, Diags, Span};
-use crate::text::{FontId, Para, Run, Style, TextAlign};
+use crate::text::{FontId, MathRun, Para, Run, Style, TextAlign};
 use crate::view::*;
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -38,6 +38,8 @@ pub struct Tokens {
     pub font_bold: Option<String>,
     pub font: Vec<String>,
     pub font_mono: Vec<String>,
+    pub font_math: Vec<String>,
+    pub font_serif: Vec<String>,
 }
 
 impl Default for Tokens {
@@ -66,11 +68,13 @@ impl Default for Tokens {
             font_bold: None,
             font: Vec::new(),
             font_mono: Vec::new(),
+            font_math: Vec::new(),
+            font_serif: Vec::new(),
         }
     }
 }
 
-const CONFIG_KEYS: &[&str] = &["title", "aspect", "accent", "bg", "fg", "font-size", "paginate", "font", "font-mono", "font-regular", "font-bold"];
+const CONFIG_KEYS: &[&str] = &["title", "aspect", "accent", "bg", "fg", "font-size", "paginate", "font", "font-mono", "font-math", "font-serif", "font-regular", "font-bold"];
 
 pub fn tokens_from_config(deck: &Deck, diags: &mut Diags) -> Tokens {
     let mut t = Tokens::default();
@@ -109,12 +113,16 @@ pub fn tokens_from_config(deck: &Deck, diags: &mut Diags) -> Tokens {
             },
             "font-regular" => t.font_regular = Some(e.value.clone()),
             "font-bold" => t.font_bold = Some(e.value.clone()),
-            "font" | "font-mono" => {
+            "font" | "font-mono" | "font-math" | "font-serif" => {
                 let list: Vec<String> = e.value.split(',').map(|f| f.trim().trim_matches('"').to_string()).filter(|f| !f.is_empty()).collect();
                 if list.is_empty() {
                     bad(diags, "font family names, e.g. `Noto Sans CJK JP, Hiragino Sans`");
                 } else if e.key == "font" {
                     t.font = list;
+                } else if e.key == "font-math" {
+                    t.font_math = list;
+                } else if e.key == "font-serif" {
+                    t.font_serif = list;
                 } else {
                     t.font_mono = list;
                 }
@@ -224,7 +232,7 @@ impl<'a> Builder<'a> {
         let show_num = self.t.paginate && !s.attrs.has("nonum") && def.name != "title";
         if show_num {
             let style = Style { font: FontId::Sans, size: self.t.small, color: if def.name == "section" { Color::WHITE } else { self.t.muted }, bg: None, underline: false };
-            let num = Node::new(Role::Decoration, Kind::Text(para(vec![Run { text: number.to_string(), style }], TextAlign::Right, 1.2)));
+            let num = Node::new(Role::Decoration, Kind::Text(para(vec![Run::new(number.to_string(), style)], TextAlign::Right, 1.2)));
             let mut corner = Node::new(Role::Decoration, Kind::Layer { h: Align::End, v: Align::End }).pad(Edges { top: 0.0, right: 40.0, bottom: 26.0, left: 0.0 });
             corner.children.push(num);
             root.children.push(corner);
@@ -455,7 +463,7 @@ impl<'a> Builder<'a> {
                 let key = self.register_id(&b.attrs, b.span);
                 if b.attrs.has("caption") && !alt.is_empty() {
                     let st = Style { color: t.muted, ..self.style(FontId::Sans, t.small * 1.1) };
-                    let cap = Node::new(Role::Caption, Kind::Text(para(vec![Run { text: alt.clone(), style: st }], TextAlign::Center, 1.3)));
+                    let cap = Node::new(Role::Caption, Kind::Text(para(vec![Run::new(alt.clone(), st)], TextAlign::Center, 1.3)));
                     let mut s = Node::vstack(Role::Figure, 10.0, vec![n, cap]).span(b.span).key(key).op(appear(b.step));
                     s.kind = Kind::Stack { axis: Axis::V, gap: 10.0, cross: Align::Center, main: Align::Start };
                     s.frame.flex = flex;
@@ -478,6 +486,17 @@ impl<'a> Builder<'a> {
                 let mut bar = Node::new(Role::Decoration, Kind::Shape { ellipse: false }).fill(t.accent).radius(2.0);
                 bar.frame.w = Some(5.0);
                 Node::hstack(Role::Quote, 24.0, Align::Stretch, vec![bar, inner]).span(b.span).op(appear(b.step))
+            }
+            BlockKind::Math { tex } => {
+                check_attrs(self.diags, &b.attrs, b.span, "a formula", &[], &["align", "size"]);
+                let mut size = t.body;
+                if let Some(k) = b.attrs.num("size", b.span, self.diags) {
+                    size *= k;
+                }
+                let style = self.style(FontId::Sans, size);
+                let align = if b.attrs.get("align").is_some() { self.align_attr(&b.attrs, b.span) } else { TextAlign::Center };
+                let inl = vec![Inline::Math { tex: tex.clone(), display: true }];
+                self.text_node(Role::Formula, &inl, style, align, t.line_height, b)
             }
             BlockKind::Rule => {
                 let mut n = Node::new(Role::Decoration, Kind::Shape { ellipse: false }).fill(t.rule).span(b.span);
@@ -535,7 +554,7 @@ impl<'a> Builder<'a> {
             check_attrs(self.diags, &it.attrs, it.span, "a list item", &[], &[]);
             let marker_text = if ordered { format!("{}.", i + 1) } else { if depth == 0 { "●".into() } else { "–".into() } };
             let mstyle = Style { color: t.accent, ..self.style(if ordered { FontId::SansBold } else { FontId::Sans }, if ordered { size } else { size * 0.5 }) };
-            let mut marker = Node::new(Role::Marker, Kind::Text(para(vec![Run { text: marker_text, style: mstyle }], TextAlign::Right, if ordered { t.line_height } else { t.line_height * 2.0 })));
+            let mut marker = Node::new(Role::Marker, Kind::Text(para(vec![Run::new(marker_text, mstyle)], TextAlign::Right, if ordered { t.line_height } else { t.line_height * 2.0 })));
             marker.frame.w = Some(if ordered { size * 1.3 } else { size * 0.75 });
             let style = self.style(FontId::Sans, size);
             let runs = self.runs(&it.content, &style);
@@ -683,7 +702,8 @@ impl<'a> Builder<'a> {
     fn runs_into(&mut self, inl: &Inlines, st: &Style, out: &mut Vec<Run>) {
         for i in inl {
             match i {
-                Inline::Text(t) => out.push(Run { text: t.clone(), style: st.clone() }),
+                Inline::Text(t) => out.push(Run::new(t.clone(), st.clone())),
+                Inline::Math { tex, display } => out.push(Run { text: tex.clone(), style: Style { bg: None, underline: false, ..st.clone() }, math: Some(MathRun { display: *display }) }),
                 Inline::Strong(c) => {
                     let s = Style { font: bold(st.font), ..st.clone() };
                     self.runs_into(c, &s, out);
@@ -695,7 +715,7 @@ impl<'a> Builder<'a> {
                 }
                 Inline::Code(t) => {
                     let bg = if self.fg == Color::WHITE { None } else { Some(self.t.code_bg.mix(self.t.rule, 0.6)) };
-                    out.push(Run { text: t.clone(), style: Style { font: FontId::Mono, size: st.size * 0.88, bg, ..st.clone() } });
+                    out.push(Run::new(t.clone(), Style { font: FontId::Mono, size: st.size * 0.88, bg, ..st.clone() }));
                 }
                 Inline::Link(c, _) => {
                     let s = Style { color: self.t.accent, underline: true, ..st.clone() };
@@ -779,7 +799,7 @@ impl<'a> Builder<'a> {
         };
         let title = b.attrs.get("title").unwrap_or(label).to_string();
         let st = Style { color, ..self.style(FontId::SansBold, self.t.body * 0.8) };
-        let head = Node::new(Role::Label, Kind::Text(para(vec![Run { text: title, style: st }], TextAlign::Left, 1.3)));
+        let head = Node::new(Role::Label, Kind::Text(para(vec![Run::new(title, st)], TextAlign::Left, 1.3)));
         let saved = self.t.body;
         self.t.body *= 0.92;
         let mut kids = vec![head];
@@ -1094,6 +1114,8 @@ fn bold(f: FontId) -> FontId {
     match f {
         FontId::Sans | FontId::SansBold => FontId::SansBold,
         FontId::Mono | FontId::MonoBold => FontId::MonoBold,
+        FontId::Math => FontId::Math,
+        FontId::Serif | FontId::SerifBold => FontId::SerifBold,
     }
 }
 

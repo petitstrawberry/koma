@@ -20,7 +20,7 @@ fn walk(n: &LNode, mut bg: Color, s: &LSlide, diags: &mut Diags) {
                     continue;
                 }
                 let span = n.span;
-                if run.size < 16.0 && n.role != crate::view::Role::Marker {
+                if run.size < 16.0 && !run.math && n.role != crate::view::Role::Marker {
                     diags.warn(span, format!("slide {}: {:.0}px text is hard to read when projected", s.number, run.size)).hint("keep text at 16px or more on a 1280px-wide slide");
                 }
                 let ratio = run.color.contrast(bg);
