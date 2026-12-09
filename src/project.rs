@@ -61,7 +61,31 @@ pub fn find(dir: &Path) -> Option<PathBuf> {
     start.ancestors().map(|d| d.join(FILE)).find(|p| p.is_file())
 }
 
-/// koma's own folder for themes (and, later, plugins) of this user:
+/// Where to look for named themes, plugins and fonts after what koma.toml
+/// says. The CLI fills it from the environment ([`Search::from_env`]); an
+/// app passes its own.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Search {
+    pub theme_dirs: Vec<PathBuf>,
+    pub plugin_dirs: Vec<PathBuf>,
+    pub font_dirs: Vec<PathBuf>,
+}
+
+impl Search {
+    /// `KOMA_THEME_PATH`, `KOMA_PLUGIN_PATH`, `KOMA_FONT_PATH`, then the
+    /// user's `~/.config/koma/{themes,plugins}`.
+    pub fn from_env() -> Search {
+        let paths = |var: &str| -> Vec<PathBuf> { std::env::var_os(var).map(|v| std::env::split_paths(&v).filter(|d| !d.as_os_str().is_empty()).collect()).unwrap_or_default() };
+        let mut s = Search { theme_dirs: paths("KOMA_THEME_PATH"), plugin_dirs: paths("KOMA_PLUGIN_PATH"), font_dirs: paths("KOMA_FONT_PATH") };
+        if let Some(u) = user_dir() {
+            s.theme_dirs.push(u.join("themes"));
+            s.plugin_dirs.push(u.join("plugins"));
+        }
+        s
+    }
+}
+
+/// koma's own folder for themes and plugins of this user:
 /// `$XDG_CONFIG_HOME/koma`, else `~/.config/koma`.
 pub fn user_dir() -> Option<PathBuf> {
     match std::env::var_os("XDG_CONFIG_HOME").filter(|v| !v.is_empty()) {
@@ -70,8 +94,9 @@ pub fn user_dir() -> Option<PathBuf> {
     }
 }
 
-/// The settings for a deck in `dir`. Errors name the file and the line.
-pub fn load(dir: &Path) -> Result<Project, String> {
+/// The settings for a deck in `dir`, with `search` after koma.toml's own
+/// folders. Errors name the file and the line.
+pub fn load(dir: &Path, search: &Search) -> Result<Project, String> {
     let mut p = Project::default();
     if let Some(path) = find(dir) {
         let text = std::fs::read_to_string(&path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
@@ -103,16 +128,9 @@ pub fn load(dir: &Path) -> Result<Project, String> {
         p.plugin_dirs.extend(file.paths.plugins.iter().map(|d| here.join(d)));
         p.file = Some(path);
     }
-    if let Some(v) = std::env::var_os("KOMA_THEME_PATH") {
-        p.theme_dirs.extend(std::env::split_paths(&v).filter(|d| !d.as_os_str().is_empty()));
-    }
-    if let Some(v) = std::env::var_os("KOMA_PLUGIN_PATH") {
-        p.plugin_dirs.extend(std::env::split_paths(&v).filter(|d| !d.as_os_str().is_empty()));
-    }
-    if let Some(u) = user_dir() {
-        p.theme_dirs.push(u.join("themes"));
-        p.plugin_dirs.push(u.join("plugins"));
-    }
+    p.theme_dirs.extend(search.theme_dirs.iter().cloned());
+    p.plugin_dirs.extend(search.plugin_dirs.iter().cloned());
+    p.font_dirs.extend(search.font_dirs.iter().cloned());
     Ok(p)
 }
 
@@ -167,7 +185,7 @@ mod tests {
             "[deck]\ntheme = \"lab\"\naspect = \"4:3\"\nfont = [\"A\", \"B\"]\nfont-size = 28\npaginate = false\nfont-regular = \"fonts/R.otf\"\n\n[paths]\nthemes = [\"styles\"]\n",
         )
         .unwrap();
-        let p = load(&deck).unwrap();
+        let p = load(&deck, &Search::default()).unwrap();
         let root = std::fs::canonicalize(&root).unwrap();
         assert_eq!(p.file, Some(root.join(FILE)));
         let get = |k: &str| p.deck.iter().find(|(x, _)| x == k).map(|(_, v)| v.clone()).unwrap();
@@ -178,27 +196,27 @@ mod tests {
         assert_eq!(get("font-regular"), root.join("fonts/R.otf").display().to_string());
         assert_eq!(p.theme_dirs[0], root.join("styles"));
         std::fs::write(root.join(FILE), "[deck]\ntitle = \"x\"\n").unwrap();
-        assert!(load(&deck).err().unwrap().contains("front matter"));
+        assert!(load(&deck, &Search::default()).err().unwrap().contains("front matter"));
         std::fs::write(root.join(FILE), "[plugins]\nqr = \"vendor/qr.wasm\"\n[paths]\nplugins = [\"plugins\"]\n").unwrap();
-        let p = load(&deck).unwrap();
+        let p = load(&deck, &Search::default()).unwrap();
         assert_eq!(p.plugins[0].file, Some(root.join("vendor/qr.wasm")));
         assert_eq!(p.plugins[0].grants, Default::default());
         assert_eq!(p.plugin_dirs[0], root.join("plugins"));
         std::fs::create_dir_all(root.join("data")).unwrap();
         std::fs::write(root.join(FILE), "[plugins.chart]\nread = [\"./data\"]\nclock = true\n").unwrap();
-        let p = load(&deck).unwrap();
+        let p = load(&deck, &Search::default()).unwrap();
         assert_eq!((p.plugins[0].file.clone(), p.plugins[0].grants.describe()), (None, "read data, clock".to_string()));
         assert_eq!(p.plugins[0].grants.read[0].1, root.join("./data"));
         let err = |toml: &str| {
             std::fs::write(root.join(FILE), toml).unwrap();
-            load(&deck).err().unwrap()
+            load(&deck, &Search::default()).err().unwrap()
         };
         assert!(err("[plugins]\nqr = 1\n").contains("expects the path"));
         assert!(err("[plugins.x]\nnet = true\n").contains("never given"));
         assert!(err("[plugins.x]\nread = [\"nope\"]\n").contains("not a folder"));
         assert!(err("[plugins.x]\nclock = \"yes\"\n").contains("true or false"));
         std::fs::write(root.join(FILE), "[pahts]\n").unwrap();
-        assert!(load(&deck).err().unwrap().contains("koma.toml:1:"));
+        assert!(load(&deck, &Search::default()).err().unwrap().contains("koma.toml:1:"));
         let _ = std::fs::remove_dir_all(&root);
     }
 }

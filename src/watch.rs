@@ -5,13 +5,14 @@
 //! slide and step (the URL hash); a failed build shows the diagnostics over
 //! the page instead.
 
-use crate::{compile, Args};
+use crate::{Args, compile_in};
+use koma::{Search, Session, stamps};
 use std::io::{BufRead, BufReader, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, SystemTime};
+use std::time::Duration;
 
 /// Appended to the HTML in watch mode.
 pub const LIVE_SCRIPT: &str = r#"<script>(()=>{
@@ -41,7 +42,9 @@ pub fn run(args: &Args) -> ExitCode {
     let stem = args.input.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
     let status = Arc::new(Mutex::new(Status { version: 0, ok: false, log: String::new() }));
 
-    let mut inputs = build(args, &status);
+    // Fonts and compiled plugins are kept from one build to the next.
+    let mut session = Session::new(Search::from_env());
+    let mut inputs = build(&mut session, args, &status);
 
     let mut url = None;
     if serves(args) {
@@ -69,7 +72,7 @@ pub fn run(args: &Args) -> ExitCode {
     // writes one, and the page when serving.
     let pdf = args.formats.iter().any(|f| f == "pdf").then(|| out_dir.join(format!("{stem}.pdf")));
     let (mut pdf_open, mut url_open) = (pdf.is_none(), url.is_none());
-    let mut show = |pdf_open: &mut bool, url_open: &mut bool| {
+    let show = |pdf_open: &mut bool, url_open: &mut bool| {
         if !*url_open {
             open(std::ffi::OsStr::new(url.as_deref().unwrap_or_default()));
             *url_open = true;
@@ -92,7 +95,7 @@ pub fn run(args: &Args) -> ExitCode {
         // Editors often write in several steps; let them finish.
         std::thread::sleep(Duration::from_millis(100));
         eprintln!("\n── rebuilding ──");
-        inputs = build(args, &status);
+        inputs = build(&mut session, args, &status);
         seen = stamps(&inputs);
         show(&mut pdf_open, &mut url_open);
     }
@@ -118,8 +121,8 @@ fn serves(args: &Args) -> bool {
     args.formats.iter().any(|f| f == "html")
 }
 
-fn build(args: &Args, status: &Mutex<Status>) -> Vec<PathBuf> {
-    let o = compile(args, serves(args));
+fn build(session: &mut Session, args: &Args, status: &Mutex<Status>) -> Vec<PathBuf> {
+    let o = compile_in(session, args, serves(args));
     let mut s = status.lock().unwrap();
     s.version += 1;
     // Errors block the outputs, so the page on disk is still the last good one.
@@ -128,22 +131,6 @@ fn build(args: &Args, status: &Mutex<Status>) -> Vec<PathBuf> {
     o.inputs
 }
 
-/// Modification times of the inputs; a directory counts its files.
-fn stamps(paths: &[PathBuf]) -> Vec<(PathBuf, Option<SystemTime>)> {
-    let mut out = Vec::new();
-    for p in paths {
-        if p.is_dir() {
-            if let Ok(rd) = std::fs::read_dir(p) {
-                let mut v: Vec<_> = rd.flatten().map(|e| (e.path(), e.metadata().and_then(|m| m.modified()).ok())).collect();
-                v.sort();
-                out.extend(v);
-            }
-        } else {
-            out.push((p.clone(), std::fs::metadata(p).and_then(|m| m.modified()).ok()));
-        }
-    }
-    out
-}
 
 fn serve(mut conn: TcpStream, status: &Mutex<Status>, dir: &Path, stem: &str) -> std::io::Result<()> {
     let mut line = String::new();

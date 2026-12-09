@@ -99,6 +99,8 @@ Markdown → Semantic IR (sem.rs) → view tree (view.rs) → Layout IR (lir.rs)
 
 | ファイル | 役割 |
 |:--|:--|
+| `lib.rs` | ライブラリの入口。`Session` がデッキを組み、PDF・HTML・SVG・JSON と診断を返す（ファイルには書かない）。フォントとコンパイル済みのプラグインを次のビルドに持ち越す |
+| `main.rs` / `watch.rs` | コマンド。ライブラリの結果をファイルに書き、表示する |
 | `parse.rs` | Markdown の解析、ステップと参照番号の割り当て |
 | `theme.rs` | レイアウトとコンポーネント |
 | `theme_file.rs` / `themes/` | テーマファイル（TOML）の読み込みと、組み込みのテーマ |

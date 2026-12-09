@@ -1,35 +1,13 @@
-//! koma — a compiler for fixed-canvas, step-animated documents (slides).
-//!
-//!   source ──parse──▶ Semantic IR ──theme──▶ view tree ──layout──▶ Layout IR ──▶ PDF / HTML / SVG / PNG / JSON
+//! The `koma` command: build, check, watch and start decks. The compiler
+//! itself is the library (`lib.rs`); this file reads arguments, writes the
+//! outputs it returns and prints its report.
 
-mod base;
-mod embedded;
-mod highlight;
-mod layout;
-mod lint;
-mod lir;
-mod math;
-mod out_json;
-mod out_pdf;
-mod out_svg;
-mod parse;
-mod plugin;
-mod project;
-mod sem;
-mod source;
-mod text;
-mod theme;
-mod theme_file;
-mod view;
 mod watch;
 
-use base::Rect;
-use lir::{LDeck, LSlide};
-use source::{Diags, Severity, SourceFile};
+use koma::{Format, Options, Search, Session, project, source, theme, theme_file};
 use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-
 struct Args {
     cmd: String,
     input: PathBuf,
@@ -93,7 +71,7 @@ fn main() -> ExitCode {
     }
     let Some(args) = parse_args() else { return usage() };
     match args.cmd.as_str() {
-        "build" | "check" => compile(&args, false).code,
+        "build" | "check" => compile_in(&mut Session::new(Search::from_env()), &args, false).code,
         "watch" => watch::run(&args),
         "new" => new_deck(&args),
         _ => usage(),
@@ -134,7 +112,7 @@ fn template(title: &str, theme: Option<&str>) -> String {
 /// `koma theme`: the built-in themes, or one of them as a file.
 /// `koma theme`: the themes a deck here can name, or one of them as a file.
 fn theme_cmd(name: Option<&str>) -> ExitCode {
-    let project = match project::load(Path::new(".")) {
+    let project = match project::load(Path::new("."), &Search::from_env()) {
         Ok(p) => p,
         Err(e) => {
             eprintln!("error: {e}");
@@ -188,7 +166,7 @@ fn new_deck(args: &Args) -> ExitCode {
                 return ExitCode::from(1);
             }
         } else if !theme::THEMES.contains(&theme) {
-            let dirs = project::load(&dir).map(|p| p.theme_dirs).unwrap_or_default();
+            let dirs = project::load(&dir, &Search::from_env()).map(|p| p.theme_dirs).unwrap_or_default();
             if theme_file::find_named(theme, &dirs).is_none() {
                 let found = theme_file::named_in(&dirs);
                 let mut names: Vec<&str> = theme::THEMES.to_vec();
@@ -230,201 +208,113 @@ pub struct Outcome {
     pub inputs: Vec<PathBuf>,
 }
 
+/// One build in a session of its own; plugins get 2 s in tests.
+#[cfg(test)]
 fn compile(args: &Args, live: bool) -> Outcome {
-    let mut inputs = vec![args.input.clone()];
-    let fail = |log: String, inputs: Vec<PathBuf>| {
-        eprintln!("{log}");
-        Outcome { code: ExitCode::from(1), wrote: false, log, inputs }
-    };
-    let text = match std::fs::read_to_string(&args.input) {
-        Ok(t) => t,
-        Err(e) => return fail(format!("error: cannot read {}: {e}", args.input.display()), inputs),
-    };
-    let name = args.input.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-    let src = SourceFile::new(name, text);
-    let mut diags = Diags::default();
+    let mut s = Session::new(Search::from_env());
+    #[cfg(feature = "plugins")]
+    s.set_plugin_time_limit(std::time::Duration::from_secs(2));
+    compile_in(&mut s, args, live)
+}
 
-    // Front end
-    let deck = parse::parse(&src, &mut diags);
-    let base_dir = args.input.parent().map(Path::to_path_buf).unwrap_or_default();
-    let project = match project::load(&base_dir) {
-        Ok(p) => p,
-        Err(e) => {
-            diags.error(None, e);
-            project::Project::default()
-        }
-    };
-    inputs.extend(project::find(&base_dir));
-    let (tokens, theme_files) = theme::tokens_from_config(&deck, &base_dir, &project, &mut diags);
-    inputs.extend(theme_files);
-    let mut req = text::FontRequest {
-        sans: tokens.font.clone(),
-        mono: tokens.font_mono.clone(),
-        math: tokens.font_math.clone(),
-        serif: tokens.font_serif.clone(),
-        regular_file: tokens.font_regular.clone(),
-        bold_file: tokens.font_bold.clone(),
-        dirs: vec![],
-    };
-    let deck_fonts = base_dir.join("fonts");
-    if deck_fonts.is_dir() {
-        inputs.push(deck_fonts.clone());
-        req.dirs.push(deck_fonts);
-    }
-    for d in project.font_dirs.iter().filter(|d| d.is_dir()) {
-        inputs.push(d.clone());
-        req.dirs.push(d.clone());
-    }
-    inputs.extend(req.regular_file.iter().chain(&req.bold_file).cloned());
-    if let Some(v) = std::env::var_os("KOMA_FONT_PATH") {
-        req.dirs.extend(std::env::split_paths(&v));
-    }
-    let fonts = match text::Fonts::load(&req, &mut diags) {
-        Ok(f) => f,
-        Err(e) => {
-            eprint!("{}", diags.render(&src, std::io::stderr().is_terminal()));
-            return fail(format!("{}error: {e}", diags.render(&src, false)), inputs);
-        }
-    };
-
-    // Middle: build view trees and lay them out
-    let size = tokens.canvas;
-    let title = if tokens.title.is_empty() { args.input.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default() } else { tokens.title.clone() };
-    let meta = tokens.meta.clone();
-    let mut builder = theme::Builder::new(tokens, &mut diags, base_dir, fonts.svg_fontdb());
-    builder.plugins = plugin::Plugins::new(project.plugins.clone(), project.plugin_dirs.clone());
-    builder.fonts = Some(&fonts);
-    let mut built = Vec::new();
-    for (i, s) in deck.slides.iter().enumerate() {
-        builder.plugin_widths = None;
-        let mut b = builder.build_slide(s, i + 1);
-        if builder.plugin_holes > 0 {
-            // Plugins are told the width they get: lay the slide out with
-            // their places held, read the widths, then build it again.
-            let mut scratch = source::Diags::default();
-            let mut eng = layout::Engine::new(&fonts, &mut scratch, i + 1);
-            let root = eng.place(&b.root, Rect::new(0.0, 0.0, size.w, size.h));
-            let mut widths = std::collections::HashMap::new();
-            root.walk(&mut |n, _| {
-                if let Some(k) = n.key.as_deref().and_then(theme::plugin_hole_span) {
-                    widths.entry(k).or_insert(n.rect.w);
-                }
-            });
-            builder.plugin_widths = Some(widths);
-            b = builder.build_slide(s, i + 1);
-        }
-        built.push((b, s));
-    }
-    builder.plugin_widths = None;
-    inputs.extend(builder.image_paths());
-    let used = builder.plugins.used();
-    drop(builder);
-    if !used.is_empty() {
-        let each = |(n, p, g): &(String, PathBuf, plugin::Grants)| {
-            let g = g.describe();
-            if g.is_empty() { format!("{n} ({})", p.display()) } else { format!("{n} ({}; {g})", p.display()) }
-        };
-        diags.note(None, format!("plugins: {}", used.iter().map(each).collect::<Vec<_>>().join(", ")));
-    }
-    let mut slides = Vec::new();
-    for (i, (b, s)) in built.into_iter().enumerate() {
-        let mut eng = layout::Engine::new(&fonts, &mut diags, i + 1);
-        let root = eng.place(&b.root, Rect::new(0.0, 0.0, size.w, size.h));
-        slides.push(LSlide { number: i + 1, layout: b.layout, title: b.title, steps: s.steps, bg: b.bg, notes: s.notes.clone(), span: s.span, root });
-    }
-    let ldeck = LDeck { size, title, meta, slides };
-    lint::run(&ldeck, &mut diags);
-
-    let color = std::io::stderr().is_terminal();
-    let mut produced = Vec::new();
-    let blocked = diags.has_errors() && !args.force;
+/// Builds the deck and writes what it asked for (`live`: the HTML reloads
+/// itself under `koma watch`).
+fn compile_in(session: &mut Session, args: &Args, live: bool) -> Outcome {
     let build = args.cmd != "check";
-    if build && !blocked {
+    let formats: Vec<Format> = if !build {
+        Vec::new()
+    } else {
+        args.formats
+            .iter()
+            .map(|f| match f.as_str() {
+                "pdf" => Format::Pdf,
+                "html" => Format::Html,
+                "json" => Format::Json,
+                // PNG is drawn from the SVG by rsvg-convert.
+                "svg" | "png" => Format::Svg,
+                _ => unreachable!(),
+            })
+            .fold(Vec::new(), |mut v, f| {
+                if !v.contains(&f) {
+                    v.push(f);
+                }
+                v
+            })
+    };
+    let mut out = session.compile(&args.input, &Options { formats, handout: args.handout, force: args.force });
+    let mut produced = Vec::new();
+    let mut failed = Vec::new();
+    let has_outputs = out.pdf.is_some() || out.html.is_some() || out.json.is_some() || !out.svg.is_empty();
+    if build && has_outputs {
         let out_dir = args.out.clone().unwrap_or_else(|| PathBuf::from("out"));
+        let stem = args.input.file_stem().unwrap_or_default().to_string_lossy().to_string();
         if let Err(e) = std::fs::create_dir_all(&out_dir) {
-            return fail(format!("error: cannot create {}: {e}", out_dir.display()), inputs);
-        }
-        let stem = args.input.file_stem().unwrap().to_string_lossy().to_string();
-        let frames = |s: &LSlide| -> Vec<u32> { if args.handout { vec![s.steps] } else { (0..=s.steps).collect() } };
-        for f in &args.formats {
-            match f.as_str() {
-                "pdf" => match out_pdf::pdf(&ldeck, &fonts, &out_pdf::PdfOptions { handout: args.handout }, &mut diags) {
-                    Ok(bytes) => {
-                        let p = out_dir.join(format!("{stem}.pdf"));
-                        std::fs::write(&p, bytes).unwrap();
-                        produced.push(p);
+            failed.push(format!("error: cannot create {}: {e}", out_dir.display()));
+        } else {
+            let write = |p: PathBuf, bytes: &[u8], produced: &mut Vec<PathBuf>, failed: &mut Vec<String>| match std::fs::write(&p, bytes) {
+                Ok(()) => produced.push(p),
+                Err(e) => failed.push(format!("error: cannot write {}: {e}", p.display())),
+            };
+            for f in &args.formats {
+                match f.as_str() {
+                    "pdf" => {
+                        if let Some(b) = &out.pdf {
+                            write(out_dir.join(format!("{stem}.pdf")), b, &mut produced, &mut failed);
+                        }
                     }
-                    Err(e) => {
-                        diags.error(None, e);
+                    "html" => {
+                        if let Some(h) = &out.html {
+                            let h = if live { h.replacen("</body></html>", &format!("{}</body></html>", watch::LIVE_SCRIPT), 1) } else { h.clone() };
+                            write(out_dir.join(format!("{stem}.html")), h.as_bytes(), &mut produced, &mut failed);
+                        }
                     }
-                },
-                "html" => {
-                    let p = out_dir.join(format!("{stem}.html"));
-                    let mut html = out_svg::html(&ldeck, &fonts);
-                    if live {
-                        html = html.replacen("</body></html>", &format!("{}</body></html>", watch::LIVE_SCRIPT), 1);
+                    "json" => {
+                        if let Some(j) = &out.json {
+                            write(out_dir.join(format!("{stem}.layout.json")), j.as_bytes(), &mut produced, &mut failed);
+                        }
                     }
-                    std::fs::write(&p, html).unwrap();
-                    produced.push(p);
-                    let morphs = ldeck.slides.windows(2).filter(|w| shares_key(&w[0], &w[1])).count();
-                    if morphs > 0 {
-                        diags.note(None, format!("html: {morphs} slide transition(s) morph elements that share an id"));
-                    }
-                }
-                "json" => {
-                    let p = out_dir.join(format!("{stem}.layout.json"));
-                    std::fs::write(&p, out_json::json(&ldeck, &src, &fonts)).unwrap();
-                    produced.push(p);
-                }
-                "svg" | "png" => {
-                    let dir = out_dir.join(if f == "svg" { "svg" } else { "png" });
-                    std::fs::create_dir_all(&dir).unwrap();
-                    for s in &ldeck.slides {
-                        for st in frames(s) {
-                            let base = format!("{stem}-{:02}-{st}", s.number);
-                            let svg = out_svg::frame_svg(&ldeck, &fonts, s, st);
+                    "svg" | "png" => {
+                        let dir = out_dir.join(f);
+                        if let Err(e) = std::fs::create_dir_all(&dir) {
+                            failed.push(format!("error: cannot create {}: {e}", dir.display()));
+                            continue;
+                        }
+                        for fr in &out.svg {
+                            let base = format!("{stem}-{:02}-{}", fr.slide, fr.step);
                             if f == "svg" {
-                                std::fs::write(dir.join(format!("{base}.svg")), svg).unwrap();
+                                if let Err(e) = std::fs::write(dir.join(format!("{base}.svg")), &fr.svg) {
+                                    failed.push(format!("error: cannot write {}: {e}", dir.display()));
+                                    break;
+                                }
                             } else {
-                                let tmp = std::env::temp_dir().join(format!("koma-{base}.svg"));
-                                std::fs::write(&tmp, svg).unwrap();
-                                let png = dir.join(format!("{base}.png"));
-                                let ok = std::process::Command::new("rsvg-convert").arg("-o").arg(&png).arg(&tmp).status().map_or(false, |s| s.success());
+                                let tmp = std::env::temp_dir().join(format!("koma-{}-{base}.svg", std::process::id()));
+                                let ok = std::fs::write(&tmp, &fr.svg).is_ok()
+                                    && std::process::Command::new("rsvg-convert").arg("-o").arg(dir.join(format!("{base}.png"))).arg(&tmp).status().is_ok_and(|s| s.success());
                                 let _ = std::fs::remove_file(&tmp);
                                 if !ok {
-                                    diags.error(None, "png: rendering needs `rsvg-convert` on PATH");
+                                    failed.push("error: png: rendering needs `rsvg-convert` on PATH".into());
                                     break;
                                 }
                             }
                         }
+                        produced.push(dir);
                     }
-                    produced.push(dir);
+                    _ => unreachable!(),
                 }
-                _ => unreachable!(),
             }
         }
     }
-
-    let (e, w) = (diags.count(Severity::Error), diags.count(Severity::Warning));
-    let steps: u32 = ldeck.slides.iter().map(|s| s.steps + 1).sum();
-    let mut tail = format!("{} slides, {} frames · {} error(s), {} warning(s)\n", ldeck.slides.len(), steps, e, w);
-    if blocked && build {
-        tail.push_str("no output written (fix the errors, or pass --force)\n");
-    }
+    // What went wrong writing counts as errors, after the deck's own.
+    out.errors += failed.len();
+    let mut tail = String::new();
     for p in &produced {
         tail.push_str(&format!("  wrote {}\n", p.display()));
     }
-    eprint!("{}{tail}", diags.render(&src, color));
-    let log = format!("{}{tail}", diags.render(&src, false));
-    Outcome { code: if e > 0 { ExitCode::from(1) } else { ExitCode::SUCCESS }, wrote: !produced.is_empty(), log, inputs }
-}
-
-fn shares_key(a: &LSlide, b: &LSlide) -> bool {
-    let mut ka = Vec::new();
-    a.root.walk(&mut |n, _| ka.extend(n.key.clone()));
-    let mut found = false;
-    b.root.walk(&mut |n, _| found |= n.key.as_ref().map_or(false, |k| ka.contains(k)));
-    found
+    let extra: String = failed.iter().map(|f| format!("{f}\n")).collect();
+    let color = std::io::stderr().is_terminal();
+    eprint!("{extra}{}{tail}", out.report(color));
+    let log = format!("{extra}{}{tail}", out.report(false));
+    Outcome { code: if out.errors > 0 { ExitCode::from(1) } else { ExitCode::SUCCESS }, wrote: !produced.is_empty(), log, inputs: out.inputs }
 }
 
 #[cfg(test)]

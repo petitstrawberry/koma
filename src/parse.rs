@@ -662,7 +662,7 @@ fn delimiter_row(t: &str) -> Option<Vec<ColAlign>> {
 
 /// Split a table row into (cell text, offset) pairs. `\|` and pipes inside
 /// code spans do not split.
-fn split_cells(l: Line) -> Vec<(&str, usize)> {
+fn split_cells(l: Line<'_>) -> Vec<(&str, usize)> {
     let t = l.text;
     let b = t.as_bytes();
     let mut s = t.len() - t.trim_start().len();

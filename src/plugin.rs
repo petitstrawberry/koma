@@ -67,6 +67,9 @@ pub struct Plugins {
     pub dirs: Vec<PathBuf>,
     /// Every plugin file the deck asked for, found or not, for `koma watch`.
     pub read: Vec<PathBuf>,
+    /// The plugins this build loaded, by name.
+    #[cfg_attr(not(feature = "plugins"), allow(dead_code))]
+    asked: Vec<String>,
     #[cfg(feature = "plugins")]
     host: host::Host,
 }
@@ -81,15 +84,39 @@ pub enum Lookup {
     Found(Info),
 }
 
+/// Compiled plugins, kept from one build to the next (see `Session`).
+#[cfg(feature = "plugins")]
+pub type Cache = host::Host;
+#[cfg(not(feature = "plugins"))]
+#[derive(Default)]
+pub struct Cache;
+
 impl Plugins {
     pub fn new(settings: Vec<Setting>, dirs: Vec<PathBuf>) -> Plugins {
+        Self::with_cache(settings, dirs, Cache::default())
+    }
+
+    /// Plugins compiled in an earlier build are used again while their files
+    /// are unchanged.
+    pub fn with_cache(settings: Vec<Setting>, dirs: Vec<PathBuf>, cache: Cache) -> Plugins {
+        #[cfg(not(feature = "plugins"))]
+        let _ = cache;
         Plugins {
             settings,
             dirs,
             read: Vec::new(),
+            asked: Vec::new(),
             #[cfg(feature = "plugins")]
-            host: host::Host::new(),
+            host: cache,
         }
+    }
+
+    /// The compiled plugins, to keep for the next build.
+    pub fn into_cache(self) -> Cache {
+        #[cfg(feature = "plugins")]
+        return self.host;
+        #[cfg(not(feature = "plugins"))]
+        Cache
     }
 
     /// `chart.bar` → (`chart`, `bar`); `qr` → (`qr`, `qr`).
@@ -133,7 +160,7 @@ impl Plugins {
     /// The plugins used and what they were granted, for the build's report.
     pub fn used(&self) -> Vec<(String, PathBuf, Grants)> {
         #[cfg(feature = "plugins")]
-        return self.host.used();
+        return self.host.used(&self.asked);
         #[cfg(not(feature = "plugins"))]
         Vec::new()
     }
@@ -155,6 +182,9 @@ impl Plugins {
         }
         #[cfg(feature = "plugins")]
         {
+            if !self.asked.iter().any(|a| a == plugin) {
+                self.asked.push(plugin.to_string());
+            }
             match self.host.load(plugin, &path, &grants) {
                 Err(e) => Lookup::Broken(e),
                 Ok(infos) => match infos.iter().find(|i| i.name == component) {
@@ -210,7 +240,7 @@ pub mod host {
     const FUEL: u64 = 2_000_000_000;
     const MEMORY: usize = 256 << 20;
     /// Waiting in WASI (a sleep, a read) burns no fuel; this bounds it.
-    const TIMEOUT: Duration = Duration::from_secs(if cfg!(test) { 2 } else { 10 });
+    pub const TIMEOUT: Duration = Duration::from_secs(10);
     /// How often a running plugin lets the time limit be checked.
     const YIELD: u64 = 1_000_000;
     /// What a plugin may print, per call.
@@ -247,7 +277,21 @@ pub mod host {
 
     pub struct Host {
         rt: Option<(Engine, Arc<Linker<State>>)>,
-        loaded: HashMap<String, Result<Loaded, String>>,
+        /// How long one call may take.
+        pub time_limit: Duration,
+        /// By name: the file and grants it was loaded with, and the result.
+        loaded: HashMap<String, (PathBuf, Option<(std::time::SystemTime, u64)>, Grants, Result<Loaded, String>)>,
+    }
+
+    impl Default for Host {
+        fn default() -> Host {
+            Host::new()
+        }
+    }
+
+    fn stamp(path: &Path) -> Option<(std::time::SystemTime, u64)> {
+        let m = std::fs::metadata(path).ok()?;
+        Some((m.modified().ok()?, m.len()))
     }
 
     struct State {
@@ -315,7 +359,7 @@ pub mod host {
 
     impl Host {
         pub fn new() -> Host {
-            Host { rt: None, loaded: HashMap::new() }
+            Host { rt: None, time_limit: TIMEOUT, loaded: HashMap::new() }
         }
 
         fn runtime(&mut self) -> Result<(Engine, Arc<Linker<State>>), String> {
@@ -337,8 +381,9 @@ pub mod host {
             Ok((engine, linker))
         }
 
-        pub fn used(&self) -> Vec<(String, PathBuf, Grants)> {
-            let mut v: Vec<(String, PathBuf, Grants)> = self.loaded.iter().filter_map(|(n, l)| l.as_ref().ok().map(|l| (n.clone(), l.path.clone(), l.grants.clone()))).collect();
+        /// The plugins among `names` that loaded.
+        pub fn used(&self, names: &[String]) -> Vec<(String, PathBuf, Grants)> {
+            let mut v: Vec<(String, PathBuf, Grants)> = names.iter().filter_map(|n| self.loaded.get(n)?.3.as_ref().ok().map(|l| (n.clone(), l.path.clone(), l.grants.clone()))).collect();
             v.sort_by(|a, b| a.0.cmp(&b.0));
             v
         }
@@ -377,6 +422,7 @@ pub mod host {
             let out = MemoryOutputPipe::new(OUTPUT);
             let (tx, rx) = channel::<Msg>();
             let (c, p, g, o) = (component.clone(), path.to_path_buf(), grants.clone(), out.clone());
+            let limit = self.time_limit;
             let worker = std::thread::spawn(move || {
                 let result = (|| {
                     let rt = tokio::runtime::Builder::new_current_thread().enable_time().build().map_err(|e| format!("cannot run {}: {e}", file_name(&p)))?;
@@ -390,10 +436,10 @@ pub mod host {
                         }
                         .map_err(|err| trap(&p, &err))
                     };
-                    let r = rt.block_on(async { tokio::time::timeout(TIMEOUT, run).await });
+                    let r = rt.block_on(async { tokio::time::timeout(limit, run).await });
                     // Blocking work WASI started (a file read) is not waited for.
                     rt.shutdown_background();
-                    r.unwrap_or_else(|_| Err(format!("{} did not finish in {} s and was stopped", file_name(&p), TIMEOUT.as_secs())))
+                    r.unwrap_or_else(|_| Err(format!("{} did not finish in {} s and was stopped", file_name(&p), limit.as_secs_f32())))
                 })();
                 let _ = tx.send(Msg::Done(result));
             });
@@ -413,6 +459,11 @@ pub mod host {
 
         /// Compiles the plugin `name` once and asks it what it provides.
         pub fn load(&mut self, name: &str, path: &Path, grants: &Grants) -> Result<Vec<Info>, String> {
+            let now = stamp(path);
+            // Another file under this name, other grants, or the file changed.
+            if self.loaded.get(name).is_some_and(|(p, s, g, _)| p != path || *s != now || g != grants) {
+                self.loaded.remove(name);
+            }
             if !self.loaded.contains_key(name) {
                 let r = (|| {
                     let (engine, _) = self.runtime()?;
@@ -425,16 +476,16 @@ pub mod host {
                     let infos = list.into_iter().map(|c| Info { name: c.name, flags: c.flags, keys: c.keys, files: c.files }).collect();
                     Ok(Loaded { path: path.to_path_buf(), component, infos, grants: grants.clone() })
                 })();
-                self.loaded.insert(name.to_string(), r);
+                self.loaded.insert(name.to_string(), (path.to_path_buf(), now, grants.clone(), r));
             }
-            match &self.loaded[name] {
+            match &self.loaded[name].3 {
                 Ok(l) => Ok(l.infos.clone()),
                 Err(e) => Err(e.clone()),
             }
         }
 
         pub fn render(&mut self, name: &str, input: &Input, measure: &mut Measure) -> Outcome<Tree> {
-            let Some(Ok(l)) = self.loaded.get(name) else {
+            let Some((_, _, _, Ok(l))) = self.loaded.get(name) else {
                 return Outcome { result: Err(format!("plugin `{name}` is not loaded")), output: String::new() };
             };
             let (component, path, grants) = (l.component.clone(), l.path.clone(), l.grants.clone());

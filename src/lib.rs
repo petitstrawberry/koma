@@ -1,0 +1,406 @@
+//! koma — a compiler for fixed-canvas, step-animated documents (slides).
+//!
+//!   source ──parse──▶ Semantic IR ──theme──▶ view tree ──layout──▶ Layout IR ──▶ PDF / HTML / SVG / JSON
+//!
+//! The library compiles a deck into bytes and strings; it writes no files and
+//! reads nothing from the environment. A [`Session`] keeps the fonts and the
+//! compiled plugins from one build to the next, for callers that build the
+//! same deck again and again (`koma watch`, an editor).
+//!
+//! ```no_run
+//! let mut session = koma::Session::new(koma::Search::default());
+//! let out = session.compile(std::path::Path::new("talk.md"), &koma::Options { formats: vec![koma::Format::Pdf], ..Default::default() });
+//! eprint!("{}", out.report(false));
+//! if let Some(pdf) = &out.pdf {
+//!     std::fs::write("talk.pdf", pdf).unwrap();
+//! }
+//! ```
+
+pub mod base;
+pub mod embedded;
+pub mod highlight;
+pub mod layout;
+pub mod lint;
+pub mod lir;
+pub mod math;
+pub mod out_json;
+pub mod out_pdf;
+pub mod out_svg;
+pub mod parse;
+pub mod plugin;
+pub mod project;
+pub mod sem;
+pub mod source;
+pub mod text;
+pub mod theme;
+pub mod theme_file;
+pub mod view;
+
+pub use project::Search;
+pub use source::Severity;
+
+use base::Rect;
+use lir::{LDeck, LSlide};
+use source::{Diag, Diags, SourceFile};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::SystemTime;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Format {
+    Pdf,
+    /// One self-contained page that presents the deck.
+    Html,
+    /// One SVG per step of each slide (only the last step with `handout`).
+    Svg,
+    /// The laid-out tree, for tools.
+    Json,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Options {
+    /// What to produce; none only checks the deck.
+    pub formats: Vec<Format>,
+    /// One page per slide (its final step) in PDF and SVG.
+    pub handout: bool,
+    /// Produce the outputs even when the deck has errors.
+    pub force: bool,
+}
+
+/// One step of one slide, as SVG.
+pub struct Frame {
+    /// From 1.
+    pub slide: usize,
+    /// From 0.
+    pub step: u32,
+    pub svg: String,
+}
+
+/// A diagnostic, placed in the deck when it has a place.
+#[derive(Clone, Debug)]
+pub struct Diagnostic {
+    pub severity: Severity,
+    pub message: String,
+    pub hint: Option<String>,
+    /// Byte range in the deck's text.
+    pub span: Option<std::ops::Range<usize>>,
+    /// From 1, with the column counted in characters from 1.
+    pub line: Option<usize>,
+    pub column: Option<usize>,
+}
+
+/// The result of one build.
+pub struct Output {
+    pub pdf: Option<Vec<u8>>,
+    pub html: Option<String>,
+    pub svg: Vec<Frame>,
+    pub json: Option<String>,
+    pub slides: usize,
+    pub frames: usize,
+    pub errors: usize,
+    pub warnings: usize,
+    /// True when errors kept the outputs from being produced.
+    pub blocked: bool,
+    /// Files the build read (the deck, koma.toml, themes, images, fonts,
+    /// plugins and their data), to rebuild when one changes.
+    pub inputs: Vec<PathBuf>,
+    src: Option<SourceFile>,
+    diags: Diags,
+}
+
+impl Output {
+    fn failed(message: String, inputs: Vec<PathBuf>, src: Option<SourceFile>, mut diags: Diags) -> Output {
+        diags.error(None, message);
+        Output { pdf: None, html: None, svg: Vec::new(), json: None, slides: 0, frames: 0, errors: diags.count(Severity::Error), warnings: diags.count(Severity::Warning), blocked: true, inputs, src, diags }
+    }
+
+    pub fn diagnostics(&self) -> Vec<Diagnostic> {
+        self.diags
+            .list
+            .iter()
+            .map(|d| {
+                let at = d.span.zip(self.src.as_ref()).map(|(s, src)| {
+                    let line = src.line_of(s.start);
+                    let column = src.text[src.line_start(line)..s.start.min(src.text.len())].chars().count() + 1;
+                    (line + 1, column)
+                });
+                Diagnostic { severity: d.severity, message: d.message.clone(), hint: d.hint.clone(), span: d.span.map(|s| s.start..s.end), line: at.map(|a| a.0), column: at.map(|a| a.1) }
+            })
+            .collect()
+    }
+
+    /// The diagnostics as koma prints them, with source lines, and the
+    /// summary line.
+    pub fn report(&self, color: bool) -> String {
+        let body = match &self.src {
+            Some(src) => self.diags.render(src, color),
+            None => self.diags.render(&SourceFile::new("", ""), color),
+        };
+        let mut s = format!("{body}{} slides, {} frames · {} error(s), {} warning(s)\n", self.slides, self.frames, self.errors, self.warnings);
+        if self.blocked && self.src.is_some() && self.slides > 0 {
+            s.push_str("no output written (fix the errors, or pass --force)\n");
+        }
+        s
+    }
+}
+
+type Stamps = Vec<(PathBuf, Option<SystemTime>)>;
+
+/// The fonts of the last build and what they were loaded from.
+struct FontCache {
+    key: (Vec<String>, Vec<String>, Vec<String>, Vec<String>, Option<PathBuf>, Option<PathBuf>, Vec<PathBuf>, Stamps),
+    fonts: Arc<text::Fonts>,
+    fontdb: Arc<usvg::fontdb::Database>,
+    /// What loading them said, said again on every build that reuses them.
+    notes: Vec<Diag>,
+}
+
+/// Builds decks, keeping fonts and compiled plugins between builds.
+pub struct Session {
+    search: Search,
+    fonts: Option<FontCache>,
+    plugins: Option<plugin::Cache>,
+}
+
+impl Session {
+    pub fn new(search: Search) -> Session {
+        Session { search, fonts: None, plugins: None }
+    }
+
+    /// How long one plugin call may take before it is stopped (10 s unless
+    /// set).
+    #[cfg(feature = "plugins")]
+    pub fn set_plugin_time_limit(&mut self, limit: std::time::Duration) {
+        self.plugins.get_or_insert_with(Default::default).time_limit = limit;
+    }
+
+    /// Compiles the deck at `deck`. Problems with the deck are reported in
+    /// the output's diagnostics, never as a panic or an `Err`.
+    pub fn compile(&mut self, deck_path: &Path, opts: &Options) -> Output {
+        let mut inputs = vec![deck_path.to_path_buf()];
+        let mut diags = Diags::default();
+        let text = match std::fs::read_to_string(deck_path) {
+            Ok(t) => t,
+            Err(e) => return Output::failed(format!("cannot read {}: {e}", deck_path.display()), inputs, None, diags),
+        };
+        let name = deck_path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+        let src = SourceFile::new(name, text);
+
+        // Front end
+        let deck = parse::parse(&src, &mut diags);
+        let base_dir = deck_path.parent().map(Path::to_path_buf).unwrap_or_default();
+        let project = match project::load(&base_dir, &self.search) {
+            Ok(p) => p,
+            Err(e) => {
+                diags.error(None, e);
+                project::Project::default()
+            }
+        };
+        inputs.extend(project::find(&base_dir));
+        let (tokens, theme_files) = theme::tokens_from_config(&deck, &base_dir, &project, &mut diags);
+        inputs.extend(theme_files);
+        let mut req = text::FontRequest {
+            sans: tokens.font.clone(),
+            mono: tokens.font_mono.clone(),
+            math: tokens.font_math.clone(),
+            serif: tokens.font_serif.clone(),
+            regular_file: tokens.font_regular.clone(),
+            bold_file: tokens.font_bold.clone(),
+            dirs: vec![],
+        };
+        let deck_fonts = base_dir.join("fonts");
+        if deck_fonts.is_dir() {
+            req.dirs.push(deck_fonts);
+        }
+        req.dirs.extend(project.font_dirs.iter().filter(|d| d.is_dir()).cloned());
+        inputs.extend(req.dirs.iter().cloned());
+        inputs.extend(req.regular_file.iter().chain(&req.bold_file).cloned());
+        let (fonts, fontdb) = match self.fonts(&req, &mut diags) {
+            Ok(f) => f,
+            Err(e) => return Output::failed(e, inputs, Some(src), diags),
+        };
+
+        // Middle: build view trees and lay them out
+        let size = tokens.canvas;
+        let title = if tokens.title.is_empty() { deck_path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default() } else { tokens.title.clone() };
+        let meta = tokens.meta.clone();
+        let mut builder = theme::Builder::new(tokens, &mut diags, base_dir, fontdb);
+        builder.plugins = plugin::Plugins::with_cache(project.plugins.clone(), project.plugin_dirs.clone(), self.plugins.take().unwrap_or_default());
+        builder.fonts = Some(&fonts);
+        let mut built = Vec::new();
+        for (i, s) in deck.slides.iter().enumerate() {
+            builder.plugin_widths = None;
+            let mut b = builder.build_slide(s, i + 1);
+            if builder.plugin_holes > 0 {
+                // Plugins are told the width they get: lay the slide out with
+                // their places held, read the widths, then build it again.
+                let mut scratch = Diags::default();
+                let mut eng = layout::Engine::new(&fonts, &mut scratch, i + 1);
+                let root = eng.place(&b.root, Rect::new(0.0, 0.0, size.w, size.h));
+                let mut widths = std::collections::HashMap::new();
+                root.walk(&mut |n, _| {
+                    if let Some(k) = n.key.as_deref().and_then(theme::plugin_hole_span) {
+                        widths.entry(k).or_insert(n.rect.w);
+                    }
+                });
+                builder.plugin_widths = Some(widths);
+                b = builder.build_slide(s, i + 1);
+            }
+            built.push((b, s));
+        }
+        builder.plugin_widths = None;
+        inputs.extend(builder.image_paths());
+        let plugins = std::mem::replace(&mut builder.plugins, plugin::Plugins::new(Vec::new(), Vec::new()));
+        drop(builder);
+        let used = plugins.used();
+        self.plugins = Some(plugins.into_cache());
+        if !used.is_empty() {
+            let each = |(n, p, g): &(String, PathBuf, plugin::Grants)| {
+                let g = g.describe();
+                if g.is_empty() { format!("{n} ({})", p.display()) } else { format!("{n} ({}; {g})", p.display()) }
+            };
+            diags.note(None, format!("plugins: {}", used.iter().map(each).collect::<Vec<_>>().join(", ")));
+        }
+        let mut slides = Vec::new();
+        for (i, (b, s)) in built.into_iter().enumerate() {
+            let mut eng = layout::Engine::new(&fonts, &mut diags, i + 1);
+            let root = eng.place(&b.root, Rect::new(0.0, 0.0, size.w, size.h));
+            slides.push(LSlide { number: i + 1, layout: b.layout, title: b.title, steps: s.steps, bg: b.bg, notes: s.notes.clone(), span: s.span, root });
+        }
+        let ldeck = LDeck { size, title, meta, slides };
+        lint::run(&ldeck, &mut diags);
+
+        // Back end
+        let blocked = diags.has_errors() && !opts.force;
+        let (mut pdf, mut html, mut svg, mut json) = (None, None, Vec::new(), None);
+        if !blocked {
+            for f in &opts.formats {
+                match f {
+                    Format::Pdf => match out_pdf::pdf(&ldeck, &fonts, &out_pdf::PdfOptions { handout: opts.handout }, &mut diags) {
+                        Ok(bytes) => pdf = Some(bytes),
+                        Err(e) => {
+                            diags.error(None, e);
+                        }
+                    },
+                    Format::Html => {
+                        html = Some(out_svg::html(&ldeck, &fonts));
+                        let morphs = ldeck.slides.windows(2).filter(|w| shares_key(&w[0], &w[1])).count();
+                        if morphs > 0 {
+                            diags.note(None, format!("html: {morphs} slide transition(s) morph elements that share an id"));
+                        }
+                    }
+                    Format::Json => json = Some(out_json::json(&ldeck, &src, &fonts)),
+                    Format::Svg => {
+                        for s in &ldeck.slides {
+                            let steps: Vec<u32> = if opts.handout { vec![s.steps] } else { (0..=s.steps).collect() };
+                            for step in steps {
+                                svg.push(Frame { slide: s.number, step, svg: out_svg::frame_svg(&ldeck, &fonts, s, step) });
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        let frames = ldeck.slides.iter().map(|s| s.steps as usize + 1).sum();
+        Output {
+            pdf,
+            html,
+            svg,
+            json,
+            slides: ldeck.slides.len(),
+            frames,
+            errors: diags.count(Severity::Error),
+            warnings: diags.count(Severity::Warning),
+            blocked: blocked && !opts.formats.is_empty(),
+            inputs,
+            src: Some(src),
+            diags,
+        }
+    }
+
+    /// The fonts for `req`, loaded again only when the request or a font
+    /// file or folder changed.
+    fn fonts(&mut self, req: &text::FontRequest, diags: &mut Diags) -> Result<(Arc<text::Fonts>, Arc<usvg::fontdb::Database>), String> {
+        let watched: Vec<PathBuf> = req.dirs.iter().chain(&req.regular_file).chain(&req.bold_file).cloned().collect();
+        let key = (req.sans.clone(), req.mono.clone(), req.math.clone(), req.serif.clone(), req.regular_file.clone(), req.bold_file.clone(), req.dirs.clone(), stamps(&watched));
+        if let Some(c) = self.fonts.as_ref().filter(|c| c.key == key) {
+            diags.list.extend(c.notes.iter().cloned());
+            return Ok((c.fonts.clone(), c.fontdb.clone()));
+        }
+        let mut own = Diags::default();
+        let loaded = text::Fonts::load(req, &mut own);
+        diags.list.extend(own.list.iter().cloned());
+        let fonts = Arc::new(loaded?);
+        let fontdb = fonts.svg_fontdb();
+        self.fonts = Some(FontCache { key, fonts: fonts.clone(), fontdb: fontdb.clone(), notes: own.list });
+        Ok((fonts, fontdb))
+    }
+}
+
+/// Modification times of `paths`; a folder counts its files.
+pub fn stamps(paths: &[PathBuf]) -> Vec<(PathBuf, Option<SystemTime>)> {
+    let mut out = Vec::new();
+    for p in paths {
+        if p.is_dir() {
+            if let Ok(rd) = std::fs::read_dir(p) {
+                let mut v: Vec<_> = rd.flatten().map(|e| (e.path(), e.metadata().and_then(|m| m.modified()).ok())).collect();
+                v.sort();
+                out.extend(v);
+            }
+        } else {
+            out.push((p.clone(), std::fs::metadata(p).and_then(|m| m.modified()).ok()));
+        }
+    }
+    out
+}
+
+fn shares_key(a: &LSlide, b: &LSlide) -> bool {
+    let mut ka = Vec::new();
+    a.root.walk(&mut |n, _| ka.extend(n.key.clone()));
+    let mut found = false;
+    b.root.walk(&mut |n, _| found |= n.key.as_ref().map_or(false, |k| ka.contains(k)));
+    found
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A session keeps fonts and plugins, and notices when a plugin changes.
+    #[cfg(feature = "plugins")]
+    #[test]
+    fn a_session_reuses_what_it_loaded() {
+        let root = std::env::temp_dir().join(format!("koma-session-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("plugins")).unwrap();
+        let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/plugins");
+        std::fs::copy(examples.join("qr.wasm"), root.join("plugins/qr.wasm")).unwrap();
+        std::fs::write(root.join("koma.toml"), "[paths]\nplugins = [\"plugins\"]\n").unwrap();
+        let deck = root.join("d.md");
+        std::fs::write(&deck, "---\nkoma: 1\n---\n\n## a\n\n::: qr {data=x}\n:::\n\n- broken {nope=1}\n").unwrap();
+        let mut s = Session::new(Search::default());
+        let opts = Options { formats: vec![Format::Svg], ..Default::default() };
+
+        let t = std::time::Instant::now();
+        let first = s.compile(&deck, &opts);
+        let cold = t.elapsed();
+        let t = std::time::Instant::now();
+        let again = s.compile(&deck, &opts);
+        let warm = t.elapsed();
+        assert!(warm < cold, "the second build reuses fonts and the compiled plugin: {warm:?} vs {cold:?}");
+        assert_eq!(first.report(false), again.report(false), "the same report, notes included");
+        assert!(again.report(false).contains("plugins: qr"), "{}", again.report(false));
+        assert!(again.inputs.iter().any(|p| p.ends_with("plugins/qr.wasm")));
+
+        // Placed diagnostics carry line and column.
+        let d = again.diagnostics().into_iter().find(|d| d.severity == Severity::Error).expect("an error for `nope`");
+        assert_eq!((d.line, d.column), (Some(10), Some(10)), "at the `{{`: {d:?}");
+        assert!(again.blocked && again.svg.is_empty());
+
+        // A different file under the same name is loaded afresh.
+        std::fs::copy(examples.join("chart.wasm"), root.join("plugins/qr.wasm")).unwrap();
+        let swapped = s.compile(&deck, &opts);
+        // chart.wasm's one component takes `data` for a file to read.
+        assert!(swapped.report(false).contains("cannot read `x`"), "{}", swapped.report(false));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}
