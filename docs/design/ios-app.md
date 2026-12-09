@@ -40,7 +40,12 @@ koma が読むのは 1 ファイルではなくフォルダの木（デッキの
 
 - **実装：** libgit2（Rust の `git2`。libgit2 と OpenSSL はソースからビルドして同梱）。koma と同じ Rust のライブラリに含め、まとめて 1 つの XCFramework にする。git は koma の CLI には要らないので、koma 本体とは別のクレート（アプリ用のコア）に置き、そこから koma を呼ぶ
 - **通信：** HTTPS だけ。SSH は使わない
-- **認証：** GitHub の OAuth（Device Flow）、または fine-grained の個人用トークン（slides リポジトリの Contents に読み書き）。トークンは Keychain に保存し、libgit2 の認証コールバックで渡す
+- **ログイン：** アプリから GitHub にログインする。koma 用の GitHub App を 1 つ登録し、その Device Flow を使う
+  - アプリはコードを表示し、ユーザーが github.com/login/device で入力する（Safari を開くボタンとコードのコピーを用意する）。アプリはその間ポーリングしてトークンを受け取る
+  - Device Flow はクライアントシークレットが要らないので、アプリにシークレットを埋め込まずに済む
+  - GitHub App は権限を Contents の読み書き（と、CI の結果を見るなら Actions の読み取り）だけにでき、ユーザーが App をインストールしたリポジトリにしか触れない。非公開のリポジトリも、インストールしてあれば同じように使える
+  - トークン（ユーザーアクセストークン）は 8 時間で切れるので、一緒に受け取るリフレッシュトークンで更新する。どちらも Keychain に保存し、git の操作では libgit2 の認証コールバックで渡す
+  - ログアウトは Keychain から消すだけ。App の権限そのものは GitHub の設定から取り消せる
 - **流れ：**
   - 初回：clone（slides の履歴は 2.4 MB なので全履歴でよい）
   - 開いたとき：fetch して、手元に未 push のコミットがなければ fast-forward
@@ -54,7 +59,7 @@ koma が読むのは 1 ファイルではなくフォルダの木（デッキの
 - `git2`（libgit2 と OpenSSL を同梱）は、iOS シミュレータ向けと実機向けにビルドとリンクが通る。実機向けは `IPHONEOS_DEPLOYMENT_TARGET` を指定しないと、C のコードと Rust の対象 OS のバージョンが食い違ってリンクに失敗する
 - シミュレータで、HTTPS の clone（koma リポジトリ、浅い clone で 9 秒）・コミット・fetch が動いた
 
-まだ確かめていないこと：push と認証（実際のリポジトリに書き込むため、試していない）、実機での動作。
+まだ確かめていないこと：ログイン、push（試験用の非公開リポジトリ `petitstrawberry/koma_test` と、そのための試験プログラム `tools/gittest` を用意した。GitHub App の登録待ち）、実機での動作。
 
 ## 4. 画面
 
@@ -67,7 +72,7 @@ koma が読むのは 1 ファイルではなくフォルダの木（デッキの
 
 1. koma のライブラリ化（`Session`、ファイルに書かない API、探索パスを引数に）。CLI と `koma watch` をその上に載せ替える
 2. UniFFI と XCFramework。最小の SwiftUI アプリでデッキを開いてプレビューする（実機でサンドボックスの中の動作と速さを確かめる）
-3. git（clone・fetch・コミット・push、認証、push が拒否されたときの rebase）
+3. ログインと git（clone・fetch・コミット・push、push が拒否されたときの rebase）
 4. エディタの色付けと診断、画像の追加
 
 アプリは別リポジトリ（Swift）にし、koma のリリースの XCFramework を使う。
