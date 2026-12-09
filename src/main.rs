@@ -372,4 +372,40 @@ mod tests {
         }
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    /// A floated figure narrows the blocks beside it and only those.
+    #[test]
+    fn blocks_flow_around_a_float() {
+        let dir = std::env::temp_dir().join(format!("koma-float-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::copy(Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/bench.png"), dir.join("b.png")).unwrap();
+        let deck = "---\nkoma: 1\n---\n\n## 回り込み\n\n![](b.png){.right width=0.4}\n\n- 画像の横にある項目は、全幅なら一行に収まる長さでも折り返す\n\n```rust\nlet a_line_of_code_that_is_much_too_wide_for_the_room_beside = 1;\n```\n\n後ろの段落\n";
+        let input = dir.join("f.md");
+        std::fs::write(&input, deck).unwrap();
+        let a = Args { cmd: "build".into(), input, out: Some(dir.join("out")), formats: vec!["json".into()], handout: false, force: false, port: 0, theme: None };
+        let o = compile(&a, false);
+        assert!(o.log.contains("0 error(s), 0 warning(s)"), "{}", o.log);
+        let j: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(dir.join("out/f.layout.json")).unwrap()).unwrap();
+        let mut found = Vec::new();
+        fn walk(n: &serde_json::Value, out: &mut Vec<(String, [f64; 4])>) {
+            if let (Some(role), Some(r)) = (n["role"].as_str(), n["rect"].as_array()) {
+                let r: Vec<f64> = r.iter().map(|v| v.as_f64().unwrap()).collect();
+                out.push((role.to_string(), [r[0], r[1], r[2], r[3]]));
+            }
+            for c in n["children"].as_array().into_iter().flatten() {
+                walk(c, out);
+            }
+        }
+        walk(&j["slides"][0]["tree"], &mut found);
+        let get = |role: &str| found.iter().find(|(r, _)| r == role).unwrap().1;
+        let fig = get("figure");
+        let code = get("code");
+        let item = get("listitem");
+        assert!(fig[0] > 600.0, "the figure stands on the right: {fig:?}");
+        // One line at full width; beside the figure it needs two.
+        assert!(item[1] < fig[1] + fig[3] && item[3] > 1.5 * 43.5, "the item beside it is narrowed: {item:?}");
+        assert!(code[1] >= fig[1] + fig[3], "the wide code goes below it: {code:?} {fig:?}");
+        assert!(code[2] > 1000.0, "and takes the full width again: {code:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

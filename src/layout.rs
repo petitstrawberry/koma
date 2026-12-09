@@ -11,7 +11,7 @@
 use crate::base::{Rect, Size};
 use crate::lir::{LNode, Prim};
 use crate::source::{hint_for, Diags};
-use crate::text::{self, Fonts};
+use crate::text::{self, clear_span, Excl, Fonts};
 use crate::view::*;
 use std::collections::HashMap;
 
@@ -63,6 +63,10 @@ impl<'a> Engine<'a> {
                         Size { w: pw * s, h: ph * s }
                     }
                 }
+            }
+            Kind::Stack { axis: Axis::V, gap, .. } if has_float(n) => {
+                let plan = self.vstack_plan(n, iw, ih, *gap, &[]);
+                Size { w: iw, h: plan.total }
             }
             Kind::Stack { axis: Axis::V, gap, .. } => {
                 let sizes = self.vstack_sizes(n, iw, ih, *gap);
@@ -145,17 +149,22 @@ impl<'a> Engine<'a> {
 
     fn vstack_sizes(&mut self, n: &Node, iw: f32, ih: Option<f32>, gap: f32) -> Vec<Size> {
         let mut sizes = vec![Size::default(); n.children.len()];
-        let mut used = gap * (n.children.len().saturating_sub(1)) as f32;
+        // Floats are placed by `vstack_plan` and take no height here.
+        let in_flow = n.children.iter().filter(|c| c.frame.float.is_none()).count();
+        let mut used = gap * (in_flow.saturating_sub(1)) as f32;
         for (i, c) in n.children.iter().enumerate() {
+            if c.frame.float.is_some() {
+                continue;
+            }
             if !Self::is_flexible(c) {
                 sizes[i] = self.measure(c, iw, None);
                 used += sizes[i].h;
             }
         }
         // Flexible children share what the fixed ones leave.
-        let flex = n.children.iter().filter(|c| Self::is_flexible(c)).count().max(1) as f32;
+        let flex = n.children.iter().filter(|c| Self::is_flexible(c) && c.frame.float.is_none()).count().max(1) as f32;
         for (i, c) in n.children.iter().enumerate() {
-            if Self::is_flexible(c) {
+            if Self::is_flexible(c) && c.frame.float.is_none() {
                 let avail = ih.map(|h| ((h - used) / flex).max(0.0));
                 sizes[i] = self.measure(c, iw, avail);
                 if c.frame.grow {
@@ -226,6 +235,7 @@ impl<'a> Engine<'a> {
             }
             Kind::Shape { .. } => {}
             Kind::Image(img) => out.prims.push(Prim::Image { r: inner, img: img.clone() }),
+            Kind::Stack { axis: Axis::V, gap, .. } if has_float(n) => self.place_flow_vstack(n, inner, *gap, &[], &mut out),
             Kind::Stack { axis: Axis::V, gap, cross, main } => {
                 let sizes = self.vstack_sizes(n, inner.w, Some(inner.h), *gap);
                 let total = sizes.iter().map(|s| s.h).sum::<f32>() + gap * (sizes.len().saturating_sub(1)) as f32;
@@ -307,6 +317,192 @@ impl<'a> Engine<'a> {
             Kind::Connector { .. } => {}
         }
         out
+    }
+
+    // ------------------------------------------------------------------ floats
+
+    /// Where each child of a vertical stack goes when floats are involved,
+    /// in the coordinates of its inner box, and what each must keep clear of.
+    ///
+    /// A float takes no height: it stands at the top of where the next block
+    /// would go, and keeps an exclusion. Text and stacks of text flow beside it
+    /// line by line; any other block goes beside it if it fits the room left
+    /// at its natural width, and below it if not.
+    fn vstack_plan(&mut self, n: &Node, iw: f32, ih: Option<f32>, gap: f32, ex_in: &[Excl]) -> Plan {
+        // Flexible children get their share as if nothing floated.
+        let base = self.vstack_sizes(n, iw, ih, gap);
+        let mut ex: Vec<Excl> = ex_in.to_vec();
+        let mut plan = Plan { rects: Vec::new(), ex: Vec::new(), total: 0.0 };
+        let mut y = 0.0;
+        let mut first = true;
+        for (i, c) in n.children.iter().enumerate() {
+            if let Some(f) = c.frame.float {
+                let fw = if f.width <= 1.0 { f.width * iw } else { f.width.min(iw) };
+                let s = self.measure(c, fw, None);
+                let mut top = y + if first { 0.0 } else { gap };
+                // One float at a time: a second one waits until the first ends.
+                for e in &ex {
+                    if e.beside(top, s.h) {
+                        top = top.max(e.y1);
+                    }
+                }
+                let x = match f.side {
+                    Side::Right => iw - s.w,
+                    Side::Left => 0.0,
+                };
+                let (x0, x1) = match f.side {
+                    Side::Right => (x - f.margin, f32::INFINITY),
+                    Side::Left => (f32::NEG_INFINITY, s.w + f.margin),
+                };
+                ex.push(Excl { x0, x1, y0: top, y1: top + s.h + f.margin });
+                plan.rects.push(Rect::new(x, top, s.w, s.h));
+                plan.ex.push(Vec::new());
+                plan.total = plan.total.max(top + s.h);
+                continue;
+            }
+            if !first {
+                y += gap;
+            }
+            first = false;
+            let near = |y: f32, h: f32| ex.iter().any(|e| e.beside(y, h));
+            let mut s = base[i];
+            let mut rect = Rect::new(0.0, y, iw, s.h);
+            let mut child_ex = Vec::new();
+            if near(y, s.h) {
+                if flows(c) {
+                    child_ex = ex.iter().map(|e| e.shift(0.0, -y)).collect::<Vec<_>>();
+                    s = self.measure_ex(c, iw, &child_ex);
+                    rect = Rect::new(0.0, y, iw, s.h);
+                } else {
+                    let (sx, sw) = clear_span(&ex, iw, y, s.h);
+                    if s.w <= sw + EPS && sw < iw {
+                        s = self.measure(c, sw, None);
+                        rect = Rect::new(sx, y, sw, s.h);
+                    } else {
+                        // Too wide for the room beside: start below the float.
+                        y = ex.iter().filter(|e| e.beside(y, s.h)).map(|e| e.y1).fold(y, f32::max);
+                        rect = Rect::new(0.0, y, iw, s.h);
+                    }
+                }
+            }
+            plan.rects.push(rect);
+            plan.ex.push(child_ex);
+            y = rect.y + s.h;
+            plan.total = plan.total.max(y);
+        }
+        plan
+    }
+
+    /// `measure`, keeping clear of `ex` (in the coordinates of `n`'s box).
+    fn measure_ex(&mut self, n: &Node, w: f32, ex: &[Excl]) -> Size {
+        if ex.is_empty() {
+            return self.measure(n, w, None);
+        }
+        let pad = n.boxm.pad;
+        let iw = (w - pad.h()).max(0.0);
+        let inner: Vec<Excl> = ex.iter().map(|e| e.shift(-pad.left, -pad.top)).collect();
+        let c = match &n.kind {
+            Kind::Text(p) => {
+                let (tw, th) = text::measure_ex(self.fonts, p, iw, &inner);
+                Size { w: tw, h: th }
+            }
+            Kind::Stack { axis: Axis::V, gap, .. } => Size { w: iw, h: self.vstack_plan(n, iw, None, *gap, &inner).total },
+            Kind::Stack { axis: Axis::H, gap, .. } if n.role == Role::ListItem => {
+                let (marker, body, shift) = self.list_item_split(n, iw, *gap, &inner);
+                if shift > 0.0 {
+                    return self.measure(n, w - shift, None);
+                }
+                Size { w: iw, h: marker.h.max(body.h) }
+            }
+            _ => return self.measure(n, w, None),
+        };
+        Size { w: c.w + pad.h(), h: c.h + pad.v() }
+    }
+
+    /// A list item beside a float: the marker's size, the body's size, and how
+    /// far the whole item must move right (a float on the left covers the marker).
+    fn list_item_split(&mut self, n: &Node, iw: f32, gap: f32, ex: &[Excl]) -> (Size, Size, f32) {
+        let marker = self.measure(&n.children[0], iw, None);
+        if let Some(e) = ex.iter().find(|e| e.beside(0.0, marker.h) && e.x0 < marker.w) {
+            return (marker, Size::default(), e.x1.max(0.0));
+        }
+        let off = marker.w + gap;
+        let body_ex: Vec<Excl> = ex.iter().map(|e| e.shift(-off, 0.0)).collect();
+        let body = match n.children.get(1) {
+            Some(b) => self.measure_ex(b, (iw - off).max(0.0), &body_ex),
+            None => Size::default(),
+        };
+        (marker, body, 0.0)
+    }
+
+    /// `place`, keeping clear of `ex` (in the coordinates of `r`).
+    fn place_ex(&mut self, n: &Node, r: Rect, ex: &[Excl]) -> LNode {
+        if ex.is_empty() || !flows(n) {
+            return self.place(n, r);
+        }
+        if n.role == Role::ListItem {
+            let (_, _, shift) = self.list_item_split(n, (r.w - n.boxm.pad.h()).max(0.0), hgap(n), &ex.iter().map(|e| e.shift(-n.boxm.pad.left, -n.boxm.pad.top)).collect::<Vec<_>>());
+            if shift > 0.0 {
+                return self.place(n, Rect::new(r.x + shift, r.y, (r.w - shift).max(0.0), r.h));
+            }
+        }
+        let mut out = LNode { key: n.key.clone(), role: n.role, span: n.span, rect: r, op: n.op.clone(), prims: Vec::new(), children: Vec::new(), text: None };
+        let b = &n.boxm;
+        if b.fill.is_some() || b.stroke.is_some() {
+            out.prims.push(Prim::Rect { r, fill: b.fill, stroke: b.stroke, radius: b.radius });
+        }
+        let inner = r.inset(b.pad);
+        let iex: Vec<Excl> = ex.iter().map(|e| e.shift(-b.pad.left, -b.pad.top)).collect();
+        match &n.kind {
+            Kind::Text(p) => {
+                let (prims, lay) = text::paint_ex(self.fonts, p, inner, &iex);
+                out.prims.extend(prims);
+                out.text = Some(p.runs.iter().map(|r| r.text.as_str()).collect());
+                if lay.overflow > EPS {
+                    self.diags.error(n.span, format!("slide {}: a word here is {:.0}px wider than its box and had to be broken", self.slide, lay.overflow));
+                }
+            }
+            Kind::Stack { axis: Axis::V, gap, .. } => self.place_flow_vstack(n, inner, *gap, &iex, &mut out),
+            Kind::Stack { axis: Axis::H, gap, cross, .. } => {
+                // A list item: the marker as usual, the body flowing.
+                let marker = self.measure(&n.children[0], inner.w, None);
+                let off = marker.w + gap;
+                let body_ex: Vec<Excl> = iex.iter().map(|e| e.shift(-off, 0.0)).collect();
+                let body_w = (inner.w - off).max(0.0);
+                let body = n.children.get(1).map(|b| self.measure_ex(b, body_w, &body_ex)).unwrap_or_default();
+                let row_h = marker.h.max(body.h);
+                let (my, mh) = cross_place(*cross, inner.y, row_h, marker.h);
+                out.children.push(self.place(&n.children[0], Rect::new(inner.x, my, marker.w, mh)));
+                if let Some(b) = n.children.get(1) {
+                    let (by, bh) = cross_place(*cross, inner.y, row_h, body.h);
+                    out.children.push(self.place_ex(b, Rect::new(inner.x + off, by, body_w, bh), &body_ex));
+                }
+            }
+            _ => unreachable!("flows() admits only text and stacks"),
+        }
+        out
+    }
+
+    fn place_flow_vstack(&mut self, n: &Node, inner: Rect, gap: f32, ex: &[Excl], out: &mut LNode) {
+        let Kind::Stack { cross, main, .. } = n.kind else { return };
+        let plan = self.vstack_plan(n, inner.w, Some(inner.h), gap, ex);
+        let dy = match main {
+            Align::Center => ((inner.h - plan.total) / 2.0).max(0.0),
+            Align::End => (inner.h - plan.total).max(0.0),
+            _ => 0.0,
+        };
+        let mut reported = false;
+        for ((c, r), cex) in n.children.iter().zip(&plan.rects).zip(&plan.ex) {
+            let (x, w) = if c.frame.float.is_some() || r.w < inner.w { (r.x, r.w) } else { cross_place(cross, 0.0, inner.w, r.w) };
+            let cr = Rect::new(inner.x + x, inner.y + dy + r.y, w, r.h);
+            if !reported && cr.bottom() > inner.bottom() + EPS && ex.is_empty() {
+                reported = true;
+                self.diags
+                    .error(c.span.or(n.span), format!("slide {}: content is {:.0}px taller than the space available; it overflows from here", self.slide, plan.total - inner.h))
+                    .hint("split the slide or shorten it; wrapping the content in `::: fit` lets it shrink");
+            }
+            out.children.push(self.place_ex(c, cr, cex));
+        }
     }
 
     /// Column widths, CSS auto-layout style: max-content when it fits, else
@@ -493,6 +689,34 @@ fn point(r: &Rect, e: Edge) -> (f32, f32) {
         Edge::Top => (r.cx(), r.y),
         Edge::Bottom => (r.cx(), r.bottom()),
         Edge::Cx | Edge::Cy => (r.cx(), r.cy()),
+    }
+}
+
+struct Plan {
+    rects: Vec<Rect>,
+    ex: Vec<Vec<Excl>>,
+    total: f32,
+}
+
+fn has_float(n: &Node) -> bool {
+    n.children.iter().any(|c| c.frame.float.is_some())
+}
+
+/// Blocks that can run beside a float line by line: text, and stacks of it.
+/// Code, tables, figures, callouts and the like move as a whole.
+fn flows(n: &Node) -> bool {
+    match &n.kind {
+        Kind::Text(p) => p.wrap && n.frame.w.is_none(),
+        Kind::Stack { axis: Axis::V, .. } => matches!(n.role, Role::Group | Role::List) && n.boxm.fill.is_none() && n.frame.h.is_none(),
+        Kind::Stack { axis: Axis::H, .. } => n.role == Role::ListItem && n.children.len() == 2,
+        _ => false,
+    }
+}
+
+fn hgap(n: &Node) -> f32 {
+    match n.kind {
+        Kind::Stack { gap, .. } => gap,
+        _ => 0.0,
     }
 }
 

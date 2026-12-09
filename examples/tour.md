@@ -190,6 +190,7 @@ pub fn place(&mut self, n: &Node, r: Rect) -> LNode {
 - 形式は PNG・JPEG・GIF・WebP・SVG
 - 残りの高さに合わせて縮小
 - SVG 内の文字はデッキのフォントで描画
+- `{.right}` で右に浮かせ、文を回り込ませる
 :::
 
 ---

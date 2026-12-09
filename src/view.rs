@@ -168,6 +168,25 @@ pub struct Frame {
     pub flex: bool,
     /// In a vertical stack, also stretch to all the height left over.
     pub grow: bool,
+    /// Floated to one side of its vertical stack; what follows flows beside it.
+    pub float: Option<Float>,
+}
+
+/// A figure floated to one side: it takes no height of its own, and the
+/// blocks that start beside it are set in the room it leaves.
+#[derive(Clone, Copy, Debug)]
+pub struct Float {
+    pub side: Side,
+    /// Up to 1: a fraction of the stack's width; above: pixels.
+    pub width: f32,
+    /// Space kept between the figure and the text beside and below it.
+    pub margin: f32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Side {
+    Left,
+    Right,
 }
 
 #[derive(Clone, Debug, Default)]

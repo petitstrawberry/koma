@@ -623,17 +623,29 @@ impl<'a> Builder<'a> {
                     .op(appear(b.step))
             }
             BlockKind::Figure { path, alt } => {
-                check_attrs(self.diags, &b.attrs, b.span, "an image", &["caption"], &["width", "height"]);
+                check_attrs(self.diags, &b.attrs, b.span, "an image", &["caption", "left", "right"], &["width", "height"]);
                 let img = self.load_image(path, b.span)?;
                 let mut n = Node::new(Role::Figure, Kind::Image(img)).span(b.span);
-                if let Some(w) = b.attrs.num("width", b.span, self.diags) {
+                let side = match (b.attrs.has("left"), b.attrs.has("right")) {
+                    (true, true) => {
+                        self.diags.error(b.attrs.span.unwrap_or(b.span), "an image floats `.left` or `.right`, not both");
+                        None
+                    }
+                    (true, false) => Some(Side::Left),
+                    (false, true) => Some(Side::Right),
+                    _ => None,
+                };
+                let width = b.attrs.num("width", b.span, self.diags);
+                if let (Some(w), None) = (width, side) {
                     n.frame.w = Some(if w <= 1.0 { w * (t.canvas.w - t.pad.h()) } else { w });
                 }
                 if let Some(h) = b.attrs.num("height", b.span, self.diags) {
                     n.frame.h = Some(h);
                 }
                 n.frame.flex = n.frame.h.is_none();
-                let flex = n.frame.flex;
+                // A float is sized by its width, against the stack it stands in.
+                let float = side.map(|side| Float { side, width: width.unwrap_or(0.4), margin: t.gap });
+                let flex = n.frame.flex && float.is_none();
                 let key = self.register_id(&b.attrs, b.span);
                 if b.attrs.has("caption") && !alt.is_empty() {
                     let st = Style { color: t.muted, ..self.style(FontId::Sans, t.small * 1.1) };
@@ -641,11 +653,13 @@ impl<'a> Builder<'a> {
                     let mut s = Node::vstack(Role::Figure, 10.0, vec![n, cap]).span(b.span).key(key).op(appear(b.step));
                     s.kind = Kind::Stack { axis: Axis::V, gap: 10.0, cross: Align::Center, main: Align::Start };
                     s.frame.flex = flex;
+                    s.frame.float = float;
                     s
                 } else {
                     let mut wrap = Node::new(Role::Group, Kind::Layer { h: Align::Center, v: Align::Start }).key(key).op(appear(b.step)).span(b.span);
                     n.key = None;
                     wrap.frame.flex = flex;
+                    wrap.frame.float = float;
                     wrap.children.push(n);
                     wrap
                 }

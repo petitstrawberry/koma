@@ -388,6 +388,10 @@ pub struct ParaLayout {
 pub struct LineLayout {
     /// Blank half of an opening bracket that starts the line; drawn to the left of the box edge.
     pub lead: f32,
+    /// The stretch of the box this line may use: from `x`, `avail` wide.
+    /// Narrower than the box only beside a floated figure.
+    pub x: f32,
+    pub avail: f32,
     pub top: f32,
     pub baseline: f32,
     pub height: f32,
@@ -628,8 +632,42 @@ fn line_width(g: &[G], idx: &[usize], raw: f32) -> f32 {
     raw - tail_blank(g, idx) - head_blank(g, idx)
 }
 
-/// Greedy line breaking over the given break opportunities.
-fn break_lines(g: &[G], text_len: usize, breaks: &[(usize, bool)], max_w: f32, wrap: bool) -> (Lines, f32) {
+/// A rectangle the text must keep out of, in the coordinates of its box: a floated figure.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Excl {
+    pub x0: f32,
+    pub x1: f32,
+    pub y0: f32,
+    pub y1: f32,
+}
+
+impl Excl {
+    pub fn shift(self, dx: f32, dy: f32) -> Excl {
+        Excl { x0: self.x0 + dx, x1: self.x1 + dx, y0: self.y0 + dy, y1: self.y1 + dy }
+    }
+    /// Whether the band `top..top + h` runs beside it.
+    pub fn beside(&self, top: f32, h: f32) -> bool {
+        top < self.y1 - 0.01 && top + h > self.y0 + 0.01
+    }
+}
+
+/// The part of a line `w` wide at `top` that is clear of every exclusion: (x, width).
+/// The wider side wins when a figure stands in the middle.
+pub fn clear_span(ex: &[Excl], w: f32, top: f32, h: f32) -> (f32, f32) {
+    for e in ex {
+        if e.beside(top, h) && e.x1 > 0.0 && e.x0 < w {
+            let left = e.x0.max(0.0);
+            let right = (w - e.x1).max(0.0);
+            return if left >= right { (0.0, left) } else { (e.x1, right) };
+        }
+    }
+    (0.0, w)
+}
+
+/// Greedy line breaking over the given break opportunities. `width(i)` is
+/// the room on line `i`; it is below `full` only beside a floated figure,
+/// and a piece too wide for that room moves down rather than being broken.
+fn break_lines(g: &[G], text_len: usize, breaks: &[(usize, bool)], width: &dyn Fn(usize) -> f32, full: f32, wrap: bool) -> (Lines, f32) {
     let mut lines: Lines = Vec::new();
     let mut cur: Vec<usize> = Vec::new();
     let mut cur_w = 0.0;
@@ -645,17 +683,26 @@ fn break_lines(g: &[G], text_len: usize, breaks: &[(usize, bool)], max_w: f32, w
         if !cur.is_empty() {
             let mut joined = cur.clone();
             joined.extend(&seg);
-            if line_width(g, &joined, cur_w + seg_w) > max_w + 0.01 {
+            if line_width(g, &joined, cur_w + seg_w) > width(lines.len()) + 0.01 {
                 let w = line_width(g, &cur, cur_w);
                 lines.push((std::mem::take(&mut cur), w));
                 cur_w = 0.0;
             }
         }
+        if wrap && cur.is_empty() {
+            // Beside a figure, leave lines empty until the piece fits.
+            let mut guard = 0;
+            while line_width(g, &seg, seg_w) > width(lines.len()) + 0.01 && width(lines.len()) < full - 0.01 && guard < 200 {
+                lines.push((Vec::new(), 0.0));
+                guard += 1;
+            }
+        }
+        let max_w = width(lines.len());
         if wrap && cur.is_empty() && line_width(g, &seg, seg_w) > max_w + 0.01 {
             // A single piece wider than the box: break it by cluster and report.
             overflow = overflow.max(line_width(g, &seg, seg_w) - max_w);
             for i in seg {
-                if !cur.is_empty() && cur_w + g[i].adv - head_blank(g, &cur) > max_w + 0.01 {
+                if !cur.is_empty() && cur_w + g[i].adv - head_blank(g, &cur) > width(lines.len()) + 0.01 {
                     let w = line_width(g, &cur, cur_w);
                     lines.push((std::mem::take(&mut cur), w));
                     cur_w = 0.0;
@@ -687,64 +734,17 @@ fn is_orphan(g: &[G], idx: &[usize]) -> bool {
 }
 
 pub fn layout_para(fonts: &Fonts, para: &Para, max_w: f32) -> ParaLayout {
-    let sh = shape(fonts, para);
+    layout_para_ex(fonts, para, max_w, &[])
+}
+
+/// Vertical metrics: each line is as tall as its largest run, and a tall
+/// formula opens it up. Returns (top, baseline, height) per line.
+fn line_metrics(fonts: &Fonts, para: &Para, sh: &Shaped, lines: &Lines) -> Vec<(f32, f32, f32)> {
     let g = &sh.glyphs;
-
-    let mut breaks: Vec<(usize, bool)> = if para.wrap {
-        linebreaks(&sh.text).map(|(i, o)| (i, o == BreakOpportunity::Mandatory)).collect()
-    } else {
-        vec![(sh.text.len(), true)]
-    };
-    if breaks.last().map_or(true, |b| b.0 != sh.text.len()) {
-        breaks.push((sh.text.len(), true));
-    }
-
-    let (mut lines, overflow) = break_lines(g, sh.text.len(), &breaks, max_w, para.wrap);
-    let n = lines.len();
-    if para.wrap && n > 1 && overflow == 0.0 {
-        if para.balance {
-            // Phrase boundaries: after spaces and after closing punctuation.
-            let phrase: Vec<(usize, bool)> = breaks
-                .iter()
-                .copied()
-                .filter(|&(b, m)| {
-                    m || b == sh.text.len() || {
-                        let prev = sh.text[..b].chars().next_back().unwrap_or(' ');
-                        prev.is_whitespace() || matches!(punct_class(prev), Some(Punct::Close | Punct::Stop)) || "!?！？".contains(prev)
-                    }
-                })
-                .collect();
-            let fits = |w: f32, set: &[(usize, bool)]| {
-                let (l, o) = break_lines(g, sh.text.len(), set, w, true);
-                (l.len() == n && o == 0.0).then_some(l)
-            };
-            let set = if fits(max_w, &phrase).is_some() { phrase } else { breaks.clone() };
-            // Narrowest width that still needs no more lines.
-            let (mut lo, mut hi) = (0.0, max_w);
-            for _ in 0..18 {
-                let mid = (lo + hi) / 2.0;
-                if fits(mid, &set).is_some() { hi = mid } else { lo = mid }
-            }
-            lines = fits(hi, &set).unwrap_or(lines);
-        } else if is_orphan(g, &lines[n - 1].0) {
-            // Narrow the measure a little so the line before gives up a few characters.
-            for k in 1..=8 {
-                let (l, o) = break_lines(g, sh.text.len(), &breaks, max_w * (1.0 - 0.03 * k as f32), true);
-                if l.len() == n && o == 0.0 && !is_orphan(g, &l[n - 1].0) {
-                    lines = l;
-                    break;
-                }
-            }
-        }
-    }
-    let mut overflow = overflow;
-
-    // Vertical metrics: each line is as tall as its largest run.
-    let mut out = Vec::new();
-    let mut y = 0.0;
-    let mut natural: f32 = 0.0;
     let base_size = para.runs.iter().map(|r| r.style.size).fold(0.0, f32::max).max(1.0);
-    for (idx, w) in lines {
+    let mut y = 0.0;
+    let mut out = Vec::new();
+    for (idx, _) in lines {
         let size = idx.iter().map(|&i| para.runs[g[i].run].style.size).fold(0.0, f32::max);
         let size = if size == 0.0 { base_size } else { size };
         let f = fonts.get(FontId::Sans);
@@ -759,16 +759,122 @@ pub fn layout_para(fonts: &Fonts, para: &Para, max_w: f32) -> ParaLayout {
             above = above.max(mh + pad);
             h = above + below;
         }
-        let baseline = y + above;
+        out.push((y, y + above, h));
+        y += h;
+    }
+    out
+}
+
+/// Like `layout_para`, keeping lines clear of `ex`.
+pub fn layout_para_ex(fonts: &Fonts, para: &Para, max_w: f32, ex: &[Excl]) -> ParaLayout {
+    let sh = shape(fonts, para);
+    let g = &sh.glyphs;
+
+    let mut breaks: Vec<(usize, bool)> = if para.wrap {
+        linebreaks(&sh.text).map(|(i, o)| (i, o == BreakOpportunity::Mandatory)).collect()
+    } else {
+        vec![(sh.text.len(), true)]
+    };
+    if breaks.last().map_or(true, |b| b.0 != sh.text.len()) {
+        breaks.push((sh.text.len(), true));
+    }
+
+    let ex: Vec<Excl> = if para.wrap { ex.to_vec() } else { Vec::new() };
+    let (mut lines, overflow) = if ex.is_empty() {
+        break_lines(g, sh.text.len(), &breaks, &|_| max_w, max_w, para.wrap)
+    } else {
+        // A line's room depends on where it stands, which depends on the
+        // lines above it: guess a uniform height, then settle on the real ones.
+        let base_size = para.runs.iter().map(|r| r.style.size).fold(0.0, f32::max).max(1.0);
+        let h0 = base_size * para.line_height;
+        let mut known: Vec<(f32, f32, f32)> = Vec::new();
+        let mut result = None;
+        for _ in 0..6 {
+            // Lines laid out last time keep their place; later ones are guessed.
+            let at = |i: usize| -> (f32, f32) {
+                match known.get(i) {
+                    Some(&(t, _, h)) => (t, h),
+                    None => {
+                        let end = known.last().map_or(0.0, |&(t, _, h)| t + h);
+                        (end + (i - known.len()) as f32 * h0, h0)
+                    }
+                }
+            };
+            let width = |i: usize| {
+                let (t, h) = at(i);
+                clear_span(&ex, max_w, t, h).1
+            };
+            let (l, o) = break_lines(g, sh.text.len(), &breaks, &width, max_w, true);
+            let m = line_metrics(fonts, para, &sh, &l);
+            let stable = m.iter().enumerate().all(|(i, &(t, _, h))| {
+                let (gt, gh) = at(i);
+                clear_span(&ex, max_w, t, h) == clear_span(&ex, max_w, gt, gh)
+            });
+            result = Some((l, o));
+            if stable {
+                break;
+            }
+            known = m;
+        }
+        result.unwrap()
+    };
+    let n = lines.len();
+    if para.wrap && n > 1 && overflow == 0.0 && ex.is_empty() {
+        if para.balance {
+            // Phrase boundaries: after spaces and after closing punctuation.
+            let phrase: Vec<(usize, bool)> = breaks
+                .iter()
+                .copied()
+                .filter(|&(b, m)| {
+                    m || b == sh.text.len() || {
+                        let prev = sh.text[..b].chars().next_back().unwrap_or(' ');
+                        prev.is_whitespace() || matches!(punct_class(prev), Some(Punct::Close | Punct::Stop)) || "!?！？".contains(prev)
+                    }
+                })
+                .collect();
+            let fits = |w: f32, set: &[(usize, bool)]| {
+                let (l, o) = break_lines(g, sh.text.len(), set, &|_| w, w, true);
+                (l.len() == n && o == 0.0).then_some(l)
+            };
+            let set = if fits(max_w, &phrase).is_some() { phrase } else { breaks.clone() };
+            // Narrowest width that still needs no more lines.
+            let (mut lo, mut hi) = (0.0, max_w);
+            for _ in 0..18 {
+                let mid = (lo + hi) / 2.0;
+                if fits(mid, &set).is_some() { hi = mid } else { lo = mid }
+            }
+            lines = fits(hi, &set).unwrap_or(lines);
+        } else if is_orphan(g, &lines[n - 1].0) {
+            // Narrow the measure a little so the line before gives up a few characters.
+            for k in 1..=8 {
+                let w = max_w * (1.0 - 0.03 * k as f32);
+                let (l, o) = break_lines(g, sh.text.len(), &breaks, &|_| w, w, true);
+                if l.len() == n && o == 0.0 && !is_orphan(g, &l[n - 1].0) {
+                    lines = l;
+                    break;
+                }
+            }
+        }
+    }
+    let mut overflow = overflow;
+
+    let metrics = line_metrics(fonts, para, &sh, &lines);
+    let mut out = Vec::new();
+    let mut natural: f32 = 0.0;
+    let mut right: f32 = 0.0;
+    for ((idx, w), (top, baseline, h)) in lines.into_iter().zip(metrics) {
+        let (x, avail) = clear_span(&ex, max_w, top, h);
         natural = natural.max(w);
+        right = right.max(x + w.min(avail));
         if !para.wrap {
             overflow = overflow.max(w - max_w);
         }
         let lead = head_blank(g, &idx);
-        out.push(LineLayout { top: y, baseline, height: h, width: w, lead, glyphs: idx });
-        y += h;
+        out.push(LineLayout { top, baseline, height: h, width: w, lead, x, avail, glyphs: idx });
     }
-    ParaLayout { width: natural.min(max_w), height: y, natural_width: natural, lines: out, overflow: overflow.max(0.0), missing: sh.missing }
+    let height = out.last().map_or(0.0, |l| l.top + l.height);
+    let width = if ex.is_empty() { natural.min(max_w) } else { right.min(max_w) };
+    ParaLayout { width, height, natural_width: natural, lines: out, overflow: overflow.max(0.0), missing: sh.missing }
 }
 
 /// (min-content, max-content) widths: the widest piece that cannot be broken,
@@ -801,19 +907,31 @@ pub fn measure(fonts: &Fonts, para: &Para, max_w: f32) -> (f32, f32) {
     (l.width, l.height)
 }
 
+/// Measure, keeping clear of `ex`.
+pub fn measure_ex(fonts: &Fonts, para: &Para, max_w: f32, ex: &[Excl]) -> (f32, f32) {
+    let l = layout_para_ex(fonts, para, max_w, ex);
+    (l.width, l.height)
+}
+
 /// Lay out and emit drawing primitives inside `r`.
 pub fn paint(fonts: &Fonts, para: &Para, r: Rect) -> (Vec<Prim>, ParaLayout) {
-    let lay = layout_para(fonts, para, r.w);
+    paint_ex(fonts, para, r, &[])
+}
+
+/// Like `paint`, keeping clear of `ex` (in the coordinates of `r`).
+pub fn paint_ex(fonts: &Fonts, para: &Para, r: Rect, ex: &[Excl]) -> (Vec<Prim>, ParaLayout) {
+    let lay = layout_para_ex(fonts, para, r.w, ex);
     let sh = shape(fonts, para);
     let g = &sh.glyphs;
     let mut deco = Vec::new();
     let mut runs = Vec::new();
     for line in &lay.lines {
-        let dx = match para.align {
-            TextAlign::Left => 0.0,
-            TextAlign::Center => (r.w - line.width) / 2.0,
-            TextAlign::Right => r.w - line.width,
-        };
+        let dx = line.x
+            + match para.align {
+                TextAlign::Left => 0.0,
+                TextAlign::Center => (line.avail - line.width) / 2.0,
+                TextAlign::Right => line.avail - line.width,
+            };
         let mut pen = r.x + dx - line.lead;
         let mut k = 0;
         while k < line.glyphs.len() {
@@ -904,4 +1022,51 @@ pub fn paint(fonts: &Fonts, para: &Para, r: Rect) -> (Vec<Prim>, ParaLayout) {
     }
     deco.extend(runs);
     (deco, lay)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn fonts() -> Fonts {
+        let req = FontRequest { sans: vec![], mono: vec![], math: vec![], serif: vec![], regular_file: None, bold_file: None, dirs: vec![] };
+        Fonts::load(&req, &mut crate::source::Diags::default()).unwrap()
+    }
+
+    fn para(text: &str) -> Para {
+        let style = Style { font: FontId::Sans, size: 30.0, color: Color::WHITE, bg: None, underline: false, rise: 0.0 };
+        Para { runs: vec![Run::new(text, style)], align: TextAlign::Left, line_height: 1.5, wrap: true, balance: false }
+    }
+
+    /// Lines beside a float are set in the room it leaves; the rest use the full width.
+    #[test]
+    fn lines_flow_around_an_exclusion() {
+        let f = fonts();
+        let p = para(&"あ".repeat(120));
+        let right = [Excl { x0: 600.0, x1: f32::INFINITY, y0: 0.0, y1: 100.0 }];
+        let l = layout_para_ex(&f, &p, 1000.0, &right);
+        let (beside, below): (Vec<_>, Vec<_>) = l.lines.iter().partition(|x| x.top < 100.0);
+        assert!(!beside.is_empty() && !below.is_empty());
+        assert!(beside.iter().all(|x| x.x == 0.0 && x.width <= 600.0 + 0.5));
+        assert!(below.iter().take(below.len() - 1).all(|x| x.width > 900.0));
+        let left = [Excl { x0: f32::NEG_INFINITY, x1: 300.0, y0: 0.0, y1: 100.0 }];
+        let l = layout_para_ex(&f, &p, 1000.0, &left);
+        assert!(l.lines.iter().filter(|x| x.top < 100.0).all(|x| x.x == 300.0 && x.width <= 700.0 + 0.5));
+        // Without an exclusion nothing changes.
+        let a = layout_para(&f, &p, 1000.0);
+        let b = layout_para_ex(&f, &p, 1000.0, &[]);
+        assert_eq!(a.lines.iter().map(|x| x.glyphs.clone()).collect::<Vec<_>>(), b.lines.iter().map(|x| x.glyphs.clone()).collect::<Vec<_>>());
+    }
+
+    /// A word too wide for the room beside a float moves below it instead of being broken.
+    #[test]
+    fn a_wide_word_moves_below_the_exclusion() {
+        let f = fonts();
+        let p = para("supercalifragilisticexpialidocious");
+        let ex = [Excl { x0: 200.0, x1: f32::INFINITY, y0: 0.0, y1: 100.0 }];
+        let l = layout_para_ex(&f, &p, 1000.0, &ex);
+        assert_eq!(l.overflow, 0.0);
+        let first = l.lines.iter().find(|x| !x.glyphs.is_empty()).unwrap();
+        assert!(first.top >= 100.0 - 0.5, "{}", first.top);
+    }
 }
