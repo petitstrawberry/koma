@@ -455,10 +455,10 @@ mod tests {
         let root = std::env::temp_dir().join(format!("koma-plugins-{}", std::process::id()));
         std::fs::create_dir_all(&root).unwrap();
         let plugins = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/plugins");
-        std::fs::write(root.join("koma.toml"), format!("[paths]\nplugins = [{:?}]\n", plugins.display().to_string())).unwrap();
+        std::fs::write(root.join("koma.toml"), format!("[paths]\nplugins = [{:?}]\n\n[plugins]\nqrcode = {:?}\n", plugins.display().to_string(), plugins.join("qr.wasm").display().to_string())).unwrap();
         std::fs::write(root.join("sales.csv"), "city,sales\nTokyo,120\nOsaka,80\n").unwrap();
         let input = root.join("deck.md");
-        let deck = "---\nkoma: 1\n---\n\n## a\n\n::: qr {data=\"https://example.com\" #code .step}\n:::\n\n---\n\n## b\n\n::: chart.bar\n| k | v |\n|--|--|\n| one | 3 |\n| two | 1 |\n\nCaption here\n:::\n\n::: chart.bar {data=sales.csv}\n:::\n";
+        let deck = "---\nkoma: 1\n---\n\n## a\n\n::: qr {data=\"https://example.com\" #code .step}\n:::\n\n::: qrcode {data=x #renamed}\n:::\n\n---\n\n## b\n\n::: chart.bar\n| k | v |\n|--|--|\n| one | 3 |\n| two | 1 |\n\nCaption here\n:::\n\n::: chart.bar {data=sales.csv}\n:::\n";
         std::fs::write(&input, deck).unwrap();
         let a = Args { cmd: "build".into(), input: input.clone(), out: Some(root.join("out")), formats: vec!["json".into()], handout: false, force: false, port: 0, theme: None };
         let o = compile(&a, false);
@@ -468,7 +468,7 @@ mod tests {
             assert!(o.inputs.iter().any(|p| p.ends_with(f)), "{f} is watched");
         }
         let j = std::fs::read_to_string(root.join("out/deck.layout.json")).unwrap();
-        for s in ["Caption here", "Tokyo", "one", "\"code\""] {
+        for s in ["Caption here", "Tokyo", "one", "\"code\"", "\"renamed\""] {
             assert!(j.contains(s), "{s} in the layout");
         }
         std::fs::write(&input, "---\nkoma: 1\n---\n\n::: chrat.bar\n:::\n").unwrap();

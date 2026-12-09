@@ -102,6 +102,10 @@ impl Plugins {
 
     pub fn lookup(&mut self, name: &str) -> Lookup {
         let (plugin, component) = Self::split(name);
+        // The name becomes a file name; keep it to one.
+        if plugin.is_empty() || !plugin.chars().all(|c| c.is_alphanumeric() || c == '-' || c == '_') {
+            return Lookup::Missing;
+        }
         let Some(path) = self.file(plugin) else {
             return Lookup::Missing;
         };
@@ -114,6 +118,8 @@ impl Plugins {
                 Err(e) => Lookup::Broken(e),
                 Ok(infos) => match infos.iter().find(|i| i.name == component) {
                     Some(i) => Lookup::Found(i.clone()),
+                    // `::: qr2` for a plugin renamed or remapped from `qr`: its one component.
+                    None if !name.contains('.') && infos.len() == 1 => Lookup::Found(infos[0].clone()),
                     None => {
                         let names: Vec<String> = infos.iter().map(|i| if i.name == plugin { i.name.clone() } else { format!("{plugin}.{}", i.name) }).collect();
                         Lookup::Broken(format!("{} has no component `{component}`; it has {}", path.display(), names.iter().map(|n| format!("`{n}`")).collect::<Vec<_>>().join(", ")))

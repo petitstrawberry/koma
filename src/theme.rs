@@ -762,7 +762,8 @@ impl<'a> Builder<'a> {
                                     }
                                     let (plugin, _) = crate::plugin::Plugins::split(name);
                                     let dirs = self.plugins.dirs.iter().map(|d| d.display().to_string()).collect::<Vec<_>>().join(", ");
-                                    let looked = if dirs.is_empty() { String::new() } else { format!("; looked for `{plugin}.wasm` in {dirs}") };
+                                    let plain = !plugin.is_empty() && plugin.chars().all(|c| c.is_alphanumeric() || c == '-' || c == '_');
+                                    let looked = if dirs.is_empty() || !plain { String::new() } else { format!("; looked for `{plugin}.wasm` in {dirs}") };
                                     self.diags.error(*name_span, format!("there is no component `{name}`")).hint(format!("{}{looked}", hint_for(plugin, &names)))
                                 }
                             },
@@ -1128,7 +1129,7 @@ impl<'a> Builder<'a> {
             slide_height: t.canvas.h,
         };
         let input = h::Input {
-            component: crate::plugin::Plugins::split(name).1.to_string(),
+            component: info.name.clone(),
             flags: b.attrs.flags.iter().filter(|f| *f != "step").cloned().collect(),
             attrs: b.attrs.kv.iter().filter(|(k, _)| k != "step").map(|(k, v)| h::Attr { key: k.clone(), value: v.clone() }).collect(),
             files,
@@ -1258,15 +1259,26 @@ impl<'a> Builder<'a> {
     /// files: an `<image>` that refers to anything but inline data is dropped.
     #[cfg(feature = "plugins")]
     fn plugin_svg(&mut self, svg: &str) -> Result<Arc<ImageData>, String> {
+        let named = std::sync::Arc::new(std::sync::Mutex::new(None::<String>));
+        let seen = named.clone();
         let opt = usvg::Options {
             resources_dir: None,
             fontdb: self.fontdb.clone(),
             font_family: self.fontdb.family_name(&usvg::fontdb::Family::SansSerif).to_string(),
             languages: vec!["ja".into(), "en".into()],
-            image_href_resolver: usvg::ImageHrefResolver { resolve_data: usvg::ImageHrefResolver::default_data_resolver(), resolve_string: Box::new(|_, _| None) },
+            image_href_resolver: usvg::ImageHrefResolver {
+                resolve_data: usvg::ImageHrefResolver::default_data_resolver(),
+                resolve_string: Box::new(move |href, _| {
+                    seen.lock().unwrap().get_or_insert_with(|| href.to_string());
+                    None
+                }),
+            },
             ..Default::default()
         };
         let tree = usvg::Tree::from_data(svg.as_bytes(), &opt).map_err(|e| format!("the SVG cannot be read: {e}"))?;
+        if let Some(href) = named.lock().unwrap().take() {
+            return Err(format!("the SVG refers to `{href}`; a plugin's pictures may hold only inline data (`data:` URLs)"));
+        }
         let sz = tree.size();
         let px = (sz.width().round().max(1.0) as u32, sz.height().round().max(1.0) as u32);
         Ok(Arc::new(ImageData { bytes: Arc::new(svg.as_bytes().to_vec()), format: ImageFormat::Svg, px, svg: Some(Arc::new(tree)) }))
