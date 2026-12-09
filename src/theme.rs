@@ -316,6 +316,11 @@ pub(crate) const FORMULA_ATTRS: Accepts = (&[], &["align", "size"]);
 pub(crate) const TABLE_ATTRS: Accepts = (&["wide"], &["size"]);
 pub(crate) const SPAN_ATTRS: Accepts = (&["mark", "accent", "muted", "bold"], &["color"]);
 pub(crate) const COL_ATTRS: Accepts = (&[], &["w"]);
+pub(crate) const BOX_ATTRS: Accepts = (&["accent", "muted", "ghost", "round"], &["x", "y", "w", "h", "origin", "size"]);
+pub(crate) const TEXT_ATTRS: Accepts = (&["muted", "accent"], &["x", "y", "origin", "size", "w"]);
+pub(crate) const LINE_ATTRS: Accepts = (&["accent", "muted"], &["from", "to", "width"]);
+/// What a `canvas` holds, on `::` lines.
+pub(crate) const CANVAS_ITEMS: &[(&str, Accepts)] = &[("box", BOX_ATTRS), ("text", TEXT_ATTRS), ("arrow", LINE_ATTRS), ("line", LINE_ATTRS)];
 pub(crate) const CALLOUT_KINDS: &[&str] = &["note", "tip", "warn", "danger"];
 
 /// The layouts by name, with what each accepts.
@@ -1424,7 +1429,7 @@ impl<'a> Builder<'a> {
             let key = self.register_id(&c.attrs, c.span);
             let node = match name.as_str() {
                 "box" => {
-                    check_attrs(self.diags, &c.attrs, c.span, "`box`", &["accent", "muted", "ghost", "round"], &["x", "y", "w", "h", "origin", "size"]);
+                    check_attrs(self.diags, &c.attrs, c.span, "`box`", BOX_ATTRS.0, BOX_ATTRS.1);
                     let (fill, stroke, fg) = if c.attrs.has("accent") {
                         (Some(self.t.accent), None, self.t.on_accent())
                     } else if c.attrs.has("muted") {
@@ -1449,7 +1454,7 @@ impl<'a> Builder<'a> {
                     bx
                 }
                 "text" => {
-                    check_attrs(self.diags, &c.attrs, c.span, "`text`", &["muted", "accent"], &["x", "y", "origin", "size", "w"]);
+                    check_attrs(self.diags, &c.attrs, c.span, "`text`", TEXT_ATTRS.0, TEXT_ATTRS.1);
                     let k = c.attrs.num("size", c.span, self.diags).unwrap_or(0.8);
                     let mut st = self.style(FontId::Sans, self.t.body * k);
                     if c.attrs.has("muted") {
@@ -1465,7 +1470,7 @@ impl<'a> Builder<'a> {
                     tn
                 }
                 "arrow" | "line" => {
-                    check_attrs(self.diags, &c.attrs, c.span, &format!("`{name}`"), &["accent", "muted"], &["from", "to", "width"]);
+                    check_attrs(self.diags, &c.attrs, c.span, &format!("`{name}`"), LINE_ATTRS.0, LINE_ATTRS.1);
                     let from = self.point_attr(&c.attrs, "from", c.span);
                     let to = self.point_attr(&c.attrs, "to", c.span);
                     let (Some(from), Some(to)) = (from, to) else { continue };

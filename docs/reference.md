@@ -82,6 +82,7 @@ koma complete talk.md --at 12:8 < talk.md
 | 前書き | 設定のキー（まだ書いていないもの）、`theme`・`aspect`・`paginate`・`draft` の値 |
 | `--- ` の後ろ | レイアウト名 |
 | `::: ` の後ろ | コンポーネント名。組み込みのものと、`koma.toml` から見つかるプラグインのもの（`chart.bar` など） |
+| `:: ` の後ろ | canvas に置くもの（`box`・`text`・`arrow`・`line`） |
 | `{` の中 | その要素が受け取るフラグ（`.step`）と属性（`kind=`）。`kind=`・`align=` の後ろは値 |
 | `![…](` の後ろ | デッキのフォルダにある画像とフォルダ |
 

@@ -166,6 +166,12 @@ fn body<'a>(prefix: &'a str, base_dir: &Path, plugins: &mut Plugins) -> Option<(
         }
         return None;
     }
+    if let Some(word) = canvas_item(t) {
+        if !word.contains(char::is_whitespace) {
+            return Some((word, theme::CANVAS_ITEMS.iter().map(|(n, a)| plain(n, &accepted(*a), Kind::Component)).collect()));
+        }
+        return None;
+    }
     if t.starts_with(":::") {
         let rest = t.trim_start_matches(':');
         let word = rest.trim_start();
@@ -176,9 +182,20 @@ fn body<'a>(prefix: &'a str, base_dir: &Path, plugins: &mut Plugins) -> Option<(
     None
 }
 
+/// What follows `:: ` on a line of a `canvas` (two colons, not three).
+fn canvas_item(t: &str) -> Option<&str> {
+    let rest = t.strip_prefix("::").filter(|r| !r.starts_with(':'))?;
+    let word = rest.trim_start();
+    (rest.len() > word.len()).then_some(word)
+}
+
+/// `.flag key=`, as a candidate's few words.
+fn accepted((flags, keys): Accepts) -> String {
+    flags.iter().map(|f| format!(".{f}")).chain(keys.iter().map(|k| format!("{k}="))).collect::<Vec<_>>().join(" ")
+}
+
 fn component_names(plugins: &mut Plugins) -> Vec<Completion> {
-    let keys = |(flags, keys): Accepts| flags.iter().map(|f| format!(".{f}")).chain(keys.iter().map(|k| format!("{k}="))).collect::<Vec<_>>().join(" ");
-    let mut out: Vec<Completion> = theme::components().map(|(n, a)| plain(n, &keys(a), Kind::Component)).collect();
+    let mut out: Vec<Completion> = theme::components().map(|(n, a)| plain(n, &accepted(a), Kind::Component)).collect();
     out.push(plain("col", "a column of `columns`", Kind::Component));
     out.push(plain("left", "a slot of the `two-col` layout", Kind::Component));
     out.push(plain("right", "a slot of the `two-col` layout", Kind::Component));
@@ -219,7 +236,10 @@ fn attrs<'a>(prefix: &'a str, open: usize, plugins: &mut Plugins) -> Option<(&'a
     let own: Vec<(Vec<String>, Vec<String>)> = {
         let fixed = |(f, k): Accepts| (f.iter().map(|s| s.to_string()).collect(), k.iter().map(|s| s.to_string()).collect());
         let before = prefix[..open].trim_end();
+        let item = canvas_item(t).map(|w| w.split(|c: char| c.is_whitespace() || c == '{').next().unwrap_or(""));
+        let numbered = t.split_once(['.', ')']).is_some_and(|(n, rest)| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) && rest.starts_with(' '));
         let it = match component {
+            _ if item.is_some() => theme::CANVAS_ITEMS.iter().find(|(n, _)| Some(*n) == item).map(|(_, a)| fixed(*a)).unwrap_or_default(),
             Some("col") => fixed(theme::COL_ATTRS),
             Some(name) => match theme::components().find(|(n, _)| *n == name) {
                 Some((_, a)) => fixed(a),
@@ -241,7 +261,8 @@ fn attrs<'a>(prefix: &'a str, open: usize, plugins: &mut Plugins) -> Option<(&'a
             None if t.starts_with("$$") => fixed(theme::FORMULA_ATTRS),
             // A table's attributes are on the line after it.
             None if before.is_empty() => fixed(theme::TABLE_ATTRS),
-            None if t.starts_with('|') || t.starts_with('-') || t.starts_with('>') => (vec![], vec![]),
+            // List items, table rows and quotes take only the common ones.
+            None if numbered || t.starts_with('|') || t.starts_with("- ") || t.starts_with("* ") || t.starts_with("+ ") || t.starts_with('>') => (vec![], vec![]),
             None => fixed(theme::PARAGRAPH_ATTRS),
         };
         vec![it]
@@ -360,6 +381,12 @@ mod tests {
         assert_eq!(at(&format!("{HEAD}段落の終わり {{|")).1, [".muted", ".small", ".step", "align=", "size=", "step="]);
         assert_eq!(at(&format!("{HEAD}## 見出し {{align=|")).1, ["left", "center", "right"]);
         assert!(at(&format!("{HEAD}## 見出し {{#to|")).1.is_empty(), "an id is the writer's own");
+        assert_eq!(at(&format!("{HEAD}- 項目 {{|")).1, [".step", "step="]);
+        assert_eq!(at(&format!("{HEAD}12. 項目 {{|")).1, [".step", "step="]);
+        // Inside a canvas.
+        assert_eq!(at(&format!("{HEAD}::: canvas {{h=360}}\n:: |")).1, ["box", "text", "arrow", "line"]);
+        assert_eq!(at(&format!("{HEAD}:: box {{#a x=0 |")).1, [".accent", ".muted", ".ghost", ".round", ".step", "y=", "w=", "h=", "origin=", "size=", "step="]);
+        assert_eq!(at(&format!("{HEAD}:: arrow {{f|")).1, [".accent", ".muted", ".step", "from=", "to=", "width=", "step="]);
         assert!(at(&format!("{HEAD}閉じた {{.small}} |")).1.is_empty());
     }
 
