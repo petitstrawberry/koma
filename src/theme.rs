@@ -322,7 +322,7 @@ pub(crate) const SLIDE_ATTRS: Accepts = (&["nonum"], &["bg", "ratio"]);
 pub(crate) const HEADING_ATTRS: Accepts = (&[], &["align"]);
 pub(crate) const PARAGRAPH_ATTRS: Accepts = (&["muted", "small"], &["align", "size"]);
 pub(crate) const CODE_ATTRS: Accepts = (&[], &["hl", "size"]);
-pub(crate) const IMAGE_ATTRS: Accepts = (&["caption", "left", "right"], &["width", "height"]);
+pub(crate) const IMAGE_ATTRS: Accepts = (&["caption", "left", "right", "border"], &["width", "height"]);
 pub(crate) const FORMULA_ATTRS: Accepts = (&[], &["align", "size"]);
 pub(crate) const TABLE_ATTRS: Accepts = (&["wide"], &["size"]);
 pub(crate) const SPAN_ATTRS: Accepts = (&["mark", "accent", "muted", "bold"], &["color"]);
@@ -756,6 +756,10 @@ impl<'a> Builder<'a> {
                 check_attrs(self.diags, &b.attrs, b.span, "an image", IMAGE_ATTRS.0, IMAGE_ATTRS.1);
                 let img = self.load_image(path, b.span)?;
                 let mut n = Node::new(Role::Figure, Kind::Image(img)).span(b.span);
+                if b.attrs.has("border") {
+                    // Drawn over the image's edge, so a white screenshot keeps its outline on a white slide.
+                    n.boxm.stroke = Some((t.rule, 2.0 * self.scale));
+                }
                 let side = match (b.attrs.has("left"), b.attrs.has("right")) {
                     (true, true) => {
                         self.diags.error(b.attrs.span.unwrap_or(b.span), "an image floats `.left` or `.right`, not both");

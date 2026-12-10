@@ -8,7 +8,7 @@
 //! Hidden steps still take their space, so revealing a step never moves
 //! anything else. Layout runs once per slide, not once per step.
 
-use crate::base::{Rect, Size};
+use crate::base::{Edges, Rect, Size};
 use crate::lir::{LNode, Prim};
 use crate::source::{hint_for, Diags, Span};
 use crate::text::{self, clear_span, Excl, Fonts};
@@ -245,7 +245,8 @@ impl<'a> Engine<'a> {
             text: None,
         };
         let b = &n.boxm;
-        if b.fill.is_some() || b.stroke.is_some() {
+        // An image's border is drawn over the image (below, the image would hide it).
+        if (b.fill.is_some() || b.stroke.is_some()) && !matches!(n.kind, Kind::Image(_)) {
             out.prims.push(match n.kind {
                 Kind::Shape { ellipse: true } => Prim::Ellipse { r, fill: b.fill, stroke: b.stroke },
                 _ => Prim::Rect { r, fill: b.fill, stroke: b.stroke, radius: b.radius },
@@ -276,7 +277,13 @@ impl<'a> Engine<'a> {
                 }
             }
             Kind::Shape { .. } => {}
-            Kind::Image(img) => out.prims.push(Prim::Image { r: inner, img: img.clone() }),
+            Kind::Image(img) => {
+                out.prims.push(Prim::Image { r: inner, img: img.clone() });
+                if let Some((c, w)) = b.stroke {
+                    // Inside the image's box, so the border takes no room from what is around it.
+                    out.prims.push(Prim::Rect { r: r.inset(Edges::all(w / 2.0)), fill: None, stroke: Some((c, w)), radius: b.radius });
+                }
+            }
             Kind::Stack { axis: Axis::V, gap, .. } if has_float(n) => self.place_flow_vstack(n, inner, *gap, &[], &mut out),
             Kind::Stack { axis: Axis::V, gap, cross, main } => {
                 let sizes = self.vstack_sizes(n, inner.w, Some(inner.h), *gap);

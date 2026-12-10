@@ -683,4 +683,33 @@ mod tests {
         assert!(errors == 1 && report.contains("never closed"), "{report}");
         std::fs::remove_dir_all(&root).unwrap();
     }
+
+    /// `.border` draws a line in the rule colour around an image, over the
+    /// image's edge, and only where it is asked for.
+    #[test]
+    fn an_image_may_have_a_border() {
+        let root = std::env::temp_dir().join(format!("koma-border-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("a.svg"), "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"40\" height=\"20\"><rect width=\"40\" height=\"20\"/></svg>").unwrap();
+        let deck = root.join("d.md");
+        let mut s = Session::new(Search::default());
+        let mut build = |attrs: &str| {
+            std::fs::write(&deck, format!("---\nkoma: 1\ntheme: lab\n---\n\n## 見出し\n\n![図](a.svg){{{attrs}}}\n")).unwrap();
+            let out = s.compile(&deck, &Options { formats: vec![Format::Svg], ..Default::default() });
+            (out.errors, out.svg.first().map(|f| f.svg.clone()).unwrap_or_default(), out.report(false))
+        };
+        // lab's rule colour.
+        let line = "stroke=\"#c7c7c7\"";
+        let (errors, svg, report) = build("height=200");
+        assert_eq!(errors, 0, "{report}");
+        assert!(!svg.contains(line), "no border unless asked: {svg}");
+        let (errors, svg, report) = build(".border height=200");
+        assert_eq!(errors, 0, "{report}");
+        let border = svg.rfind(line).expect("a border");
+        assert!(svg.find("<image").expect("the image") < border, "the border is drawn after the image: {svg}");
+        let (errors, _, report) = build(".border .caption");
+        assert_eq!(errors, 0, "with a caption too: {report}");
+        std::fs::remove_dir_all(&root).unwrap();
+    }
 }

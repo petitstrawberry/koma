@@ -180,6 +180,7 @@ fn about_attr(owner: &str, name: &str) -> &'static str {
         (_, "color") => "The text colour, `#rrggbb`.",
         (_, "hl") => "The lines to highlight, like `\"2,4-6\"`.",
         (_, "caption") => "The alternative text is shown under the image.",
+        ("image", "border") => "A thin line around the image, in the theme's rule colour.",
         ("image", "left") => "Floats at the left; the text runs beside it.",
         ("image", "right") => "Floats at the right; the text runs beside it.",
         (_, "width") if owner == "image" => "The width, in px or `%` of the room.",
@@ -551,7 +552,7 @@ mod tests {
         assert_eq!(at(&format!("{HEAD}::: callout {{kind=|")).1, ["note", "tip", "warn", "danger"]);
         assert_eq!(at(&format!("{HEAD}::: stack {{.|")).1, [".center", ".step"], "a dot asks for flags");
         assert_eq!(at(&format!("{HEAD}--- title {{|")).1, [".nonum", ".step", "bg=", "ratio=", "step="]);
-        assert_eq!(at(&format!("{HEAD}![図](a.svg){{|")).1, [".caption", ".left", ".right", ".step", "width=", "height=", "step="]);
+        assert_eq!(at(&format!("{HEAD}![図](a.svg){{|")).1, [".caption", ".left", ".right", ".border", ".step", "width=", "height=", "step="]);
         assert_eq!(at(&format!("{HEAD}日本語の[強調]{{.m|")).1, [".mark", ".accent", ".muted", ".bold", ".step"]);
         assert_eq!(at(&format!("{HEAD}段落の終わり {{|")).1, [".muted", ".small", ".step", "align=", "size=", "step="]);
         assert_eq!(at(&format!("{HEAD}## 見出し {{align=|")).1, ["left", "center", "right"]);
