@@ -5,6 +5,8 @@ fg = "#333333"
 muted = "#6e6e6e"
 accent = "#4b4b4b"
 code-bg = "#f7f7f7"
+# 罫線が濃いので、行内のコードの地はそれと混ぜずに決める。
+inline-code-bg = "#ececec"
 rule = "#c7c7c7"
 callout = ["#2f6fde", "#1a7f37", "#946300", "#cf222e"]
 

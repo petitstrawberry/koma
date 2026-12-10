@@ -198,7 +198,7 @@ accent = "#1f5f8b"
 
 | 表 | キー |
 |:--|:--|
-| `[colors]` | `bg` `fg` `muted` `accent` `code-bg` `rule` `mark`（`#rrggbb`）、`callout`（note・tip・warn・danger の 4 色の配列。3 色だけ書くと danger は元のテーマの色） |
+| `[colors]` | `bg` `fg` `muted` `accent` `code-bg` `inline-code-bg` `rule` `mark`（`#rrggbb`。`inline-code-bg` は行内のコードの地で、書かなければ `code-bg` に `rule` を混ぜた色）、`callout`（note・tip・warn・danger の 4 色の配列。3 色だけ書くと danger は元のテーマの色） |
 | `[text]` | `body` `h1` `h2` `h3` `code` `small`（px）、`line-height`、`heading-font`（`sans` / `serif`） |
 | `[layout]` | `padding`（上・右・下・左の配列）、`gap` |
 | `[style]` | `title-bar` `section-fill` `bullet-accent` `heading-rule` `callout-fill` `header-band`（`true` / `false`）、`bullet` `sub-bullet`（記号）、`code-radius`、`title-align`（`left` / `right`）、`page-number`（`normal` / `bold`） |

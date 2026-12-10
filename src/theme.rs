@@ -21,6 +21,8 @@ pub struct Tokens {
     pub muted: Color,
     pub accent: Color,
     pub code_bg: Color,
+    /// Behind code in a line of text; unset, `code_bg` with some of `rule`.
+    pub inline_code_bg: Option<Color>,
     pub rule: Color,
     pub mark: Color,
     pub body: f32,
@@ -96,6 +98,7 @@ impl Default for Tokens {
             muted: Color::hex("#686d76").unwrap(),
             accent: Color::hex("#c8102e").unwrap(),
             code_bg: Color::hex("#f5f4f0").unwrap(),
+            inline_code_bg: None,
             rule: Color::hex("#e3e1dc").unwrap(),
             mark: Color::hex("#ffe58a").unwrap(),
             body: 30.0,
@@ -1093,7 +1096,7 @@ impl<'a> Builder<'a> {
                     self.runs_into(c, &s, out);
                 }
                 Inline::Code(t) => {
-                    let bg = if self.on_accent { None } else { Some(self.t.code_bg.mix(self.t.rule, 0.6)) };
+                    let bg = if self.on_accent { None } else { Some(self.t.inline_code_bg.unwrap_or(self.t.code_bg.mix(self.t.rule, 0.6))) };
                     out.push(Run::new(t.clone(), Style { font: FontId::Mono, size: st.size * 0.88, bg, ..st.clone() }));
                 }
                 Inline::Ref { num, .. } => {

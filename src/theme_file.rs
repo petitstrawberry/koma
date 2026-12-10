@@ -54,6 +54,7 @@ struct Colors {
     muted: Option<Hex>,
     accent: Option<Hex>,
     code_bg: Option<Hex>,
+    inline_code_bg: Option<Hex>,
     rule: Option<Hex>,
     mark: Option<Hex>,
     callout: Option<Callout>,
@@ -203,6 +204,9 @@ impl ThemeFile {
             if let Some(h) = v {
                 *dst = h.0;
             }
+        }
+        if let Some(h) = &c.inline_code_bg {
+            t.inline_code_bg = Some(h.0);
         }
         match &c.callout {
             // Three colours, as themes had before `danger`: it keeps the base's.
