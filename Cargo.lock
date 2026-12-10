@@ -838,9 +838,14 @@ name = "koma"
 version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
+ "crc32fast",
+ "flate2",
+ "image-webp",
  "imagesize 0.15.0",
  "krilla",
  "krilla-svg",
+ "png",
+ "resvg",
  "rustybuzz",
  "serde",
  "serde_json",

@@ -1,6 +1,6 @@
 //! koma — a compiler for fixed-canvas, step-animated documents (slides).
 //!
-//!   source ──parse──▶ Semantic IR ──theme──▶ view tree ──layout──▶ Layout IR ──▶ PDF / HTML / SVG / JSON
+//!   source ──parse──▶ Semantic IR ──theme──▶ view tree ──layout──▶ Layout IR ──▶ PDF / HTML / SVG / JSON / PPTX
 //!
 //! The library compiles a deck into bytes and strings; it writes no files and
 //! reads nothing from the environment. A [`Session`] keeps the fonts and the
@@ -27,6 +27,7 @@ pub mod lir;
 pub mod math;
 pub mod out_json;
 pub mod out_pdf;
+pub mod out_pptx;
 pub mod out_svg;
 pub mod parse;
 pub mod plugin;
@@ -57,6 +58,8 @@ pub enum Format {
     Svg,
     /// The laid-out tree, for tools.
     Json,
+    /// A PowerPoint deck: text as text, steps as click animations.
+    Pptx,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -119,6 +122,7 @@ pub struct Output {
     pub html: Option<String>,
     pub svg: Vec<Frame>,
     pub json: Option<String>,
+    pub pptx: Option<Vec<u8>>,
     pub slides: usize,
     pub frames: usize,
     /// The slides in order; empty when nothing was laid out.
@@ -142,7 +146,7 @@ pub struct Output {
 impl Output {
     fn failed(message: String, inputs: Vec<PathBuf>, src: Option<SourceFile>, mut diags: Diags) -> Output {
         diags.error(None, message);
-        Output { pdf: None, html: None, svg: Vec::new(), json: None, slides: 0, frames: 0, outline: Vec::new(), size: (0.0, 0.0), errors: diags.count(Severity::Error), warnings: diags.count(Severity::Warning), blocked: true, ran: false, inputs, src, diags }
+        Output { pdf: None, html: None, svg: Vec::new(), json: None, pptx: None, slides: 0, frames: 0, outline: Vec::new(), size: (0.0, 0.0), errors: diags.count(Severity::Error), warnings: diags.count(Severity::Warning), blocked: true, ran: false, inputs, src, diags }
     }
 
     /// The deck's text as it was read, which the byte ranges point into.
@@ -353,7 +357,7 @@ impl Session {
 
         // Back end
         let blocked = diags.has_errors() && !opts.force;
-        let (mut pdf, mut html, mut svg, mut json) = (None, None, Vec::new(), None);
+        let (mut pdf, mut html, mut svg, mut json, mut pptx) = (None, None, Vec::new(), None, None);
         if !blocked {
             for f in &opts.formats {
                 match f {
@@ -371,6 +375,12 @@ impl Session {
                         }
                     }
                     Format::Json => json = Some(out_json::json(&ldeck, &src, &fonts)),
+                    Format::Pptx => match out_pptx::pptx(&ldeck, &fonts, &mut diags) {
+                        Ok(bytes) => pptx = Some(bytes),
+                        Err(e) => {
+                            diags.error(None, e);
+                        }
+                    },
                     Format::Svg => {
                         for s in &ldeck.slides {
                             let steps: Vec<u32> = if opts.handout { vec![s.steps] } else { (0..=s.steps).collect() };
@@ -410,6 +420,7 @@ impl Session {
             html,
             svg,
             json,
+            pptx,
             slides: ldeck.slides.len(),
             frames,
             outline,
@@ -759,5 +770,57 @@ mod tests {
         let (errors, _, report) = build(".border .caption");
         assert_eq!(errors, 0, "with a caption too: {report}");
         std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// PPTX: a package PowerPoint can open, the text as text, a step as a
+    /// click, the notes as notes, shared ids named for Morph.
+    #[test]
+    fn a_deck_becomes_a_powerpoint() {
+        let root = std::env::temp_dir().join(format!("koma-pptx-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let deck = root.join("d.md");
+        std::fs::write(&deck, "---\nkoma: 1\ntitle: 題 & co\n---\n\n## 見出し {#h}\n\n- 一つ目\n- 二つ目 {.step}\n\n$x^2$\n\n::: notes\n話すこと\n:::\n\n---\n\n## 次 {#h}\n").unwrap();
+        let out = Session::new(Search::default()).compile(&deck, &Options { formats: vec![Format::Pptx], ..Default::default() });
+        assert_eq!(out.errors, 0, "{}", out.report(false));
+        let zip = out.pptx.expect("a pptx");
+        assert!(zip.starts_with(b"PK\x03\x04"));
+        // The parts are deflated; read them back through the central directory.
+        let parts = unzip(&zip);
+        let get = |n: &str| String::from_utf8(parts.iter().find(|(p, _)| p == n).unwrap_or_else(|| panic!("{n}")).1.clone()).unwrap();
+        assert!(get("[Content_Types].xml").contains("/ppt/slides/slide2.xml"));
+        let s1 = get("ppt/slides/slide1.xml");
+        assert!(s1.contains("<a:t>一つ目</a:t>") && s1.contains("<a:t>二つ目</a:t>"), "{s1}");
+        assert!(s1.contains("presetClass=\"entr\"") && s1.contains("<a:custGeom>"), "{s1}");
+        assert!(get("ppt/slides/slide2.xml").contains("p159:morph") && s1.contains("name=\"!!h\""), "{s1}");
+        assert!(get("ppt/notesSlides/notesSlide1.xml").contains("話すこと"));
+        assert!(get("docProps/core.xml").contains("題 &amp; co"));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    fn unzip(z: &[u8]) -> Vec<(String, Vec<u8>)> {
+        use std::io::Read;
+        let u16_at = |i: usize| u16::from_le_bytes([z[i], z[i + 1]]) as usize;
+        let u32_at = |i: usize| u32::from_le_bytes([z[i], z[i + 1], z[i + 2], z[i + 3]]) as usize;
+        let end = z.len() - 22;
+        let (count, mut at) = (u16_at(end + 10), u32_at(end + 16));
+        let mut out = Vec::new();
+        for _ in 0..count {
+            let (method, size, name_len, local) = (u16_at(at + 10), u32_at(at + 20), u16_at(at + 28), u32_at(at + 42));
+            let name = String::from_utf8(z[at + 46..at + 46 + name_len].to_vec()).unwrap();
+            let start = local + 30 + u16_at(local + 26) + u16_at(local + 28);
+            let raw = &z[start..start + size];
+            let data = if method == 8 {
+                let mut d = Vec::new();
+                flate2::read::DeflateDecoder::new(raw).read_to_end(&mut d).unwrap();
+                d
+            } else {
+                raw.to_vec()
+            };
+            assert_eq!(crc32fast::hash(&data), u32_at(at + 16) as u32, "{name}");
+            out.push((name, data));
+            at += 46 + name_len;
+        }
+        out
     }
 }

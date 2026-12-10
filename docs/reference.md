@@ -24,7 +24,7 @@
 ## コマンド
 
 ```
-koma build <deck.md> [-o DIR] [--pdf] [--html] [--svg] [--png] [--json] [--handout] [--force] [--strict] [--embed]
+koma build <deck.md> [-o DIR] [--pdf] [--html] [--svg] [--png] [--json] [--pptx] [--handout] [--force] [--strict] [--embed]
 koma check <deck.md>
 koma watch <deck.md> [-o DIR] [--pdf] [--html] [--port N]
 koma new <deck.md> [--theme NAME]
@@ -46,7 +46,7 @@ koma complete <deck.md> --at LINE:COLUMN
 | オプション | 内容 |
 |:--|:--|
 | `-o DIR` | 出力先。既定は Deck と同じフォルダ |
-| `--pdf` `--html` `--svg` `--png` `--json` | 出力形式。複数指定できる |
+| `--pdf` `--html` `--svg` `--png` `--json` `--pptx` | 出力形式。複数指定できる |
 | `--handout` | PDF・SVG・PNG を 1 スライド 1 ページ（最後のステップの状態）にする |
 | `--force` | エラーがあっても書き出す |
 | `--strict` | 警告をエラーとして扱う。公開前の検査など、警告も残したくない場合に使う |
@@ -498,7 +498,7 @@ $$
 - 表示前の要素も領域を確保するため、表示されても他の要素は動きません。
 - コードの `hl` は段階ごとにステップを使います。
 
-PDF・SVG・PNG ではステップごとに 1 ページ（1 ファイル）になります。`--handout` を付けると最後のステップだけを出力します。
+PDF・SVG・PNG ではステップごとに 1 ページ（1 ファイル）になります。PPTX ではクリックで進むアニメーションになります。`--handout` を付けると最後のステップだけを出力します。
 
 ## コンポーネント
 
@@ -748,6 +748,7 @@ LaTeX の数式モードの記法です。文中は `$...$`、独立した行は
 | SVG | ステップごとに 1 ファイル |
 | PNG | SVG を `rsvg-convert` でラスタ化したもの |
 | JSON | 配置結果（各要素の矩形、役割、ソース位置、使ったフォント） |
+| PPTX | PowerPoint のデッキ。文字は 1 行ずつテキストボックスになり、PowerPoint で直せる。フォントは埋め込まないので、表示する環境に同じフォントが要る（なければ置き換えられる）。PowerPoint が文字を組み直すため、行の長さは PDF と少し違うことがある。数式は輪郭の図形、図形・画像は PowerPoint の図形と画像（SVG には PNG を添える）。ステップはクリックで出るアニメーション（コードの `hl` は透明度の変化）、ノートは発表者ノート。同じ `#id` を持つ要素がある次のスライドには変形（Morph）の切り替えを付ける |
 
 HTML の操作：
 
