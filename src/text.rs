@@ -337,6 +337,8 @@ pub struct Style {
     pub strike: bool,
     /// Baseline shift in px, up positive (citation markers sit below).
     pub rise: f32,
+    /// Where the text leads, `[text](url)`: outputs that can follow a link make it one.
+    pub link: Option<std::sync::Arc<str>>,
 }
 
 #[derive(Clone, Debug)]
@@ -932,7 +934,9 @@ pub fn paint_ex(fonts: &Fonts, para: &Para, r: Rect, ex: &[Excl]) -> (Vec<Prim>,
     let mut deco = Vec::new();
     let mut runs = Vec::new();
     let mut lines = Vec::new();
-    for line in &lay.lines {
+    // (line, area, url): one area per link per line, over the text it takes.
+    let mut links: Vec<(usize, Rect, std::sync::Arc<str>)> = Vec::new();
+    for (li, line) in lay.lines.iter().enumerate() {
         // The line as text: pieces of one run each.
         let mut pieces: Vec<Piece> = Vec::new();
         let mut last_run = usize::MAX;
@@ -1023,6 +1027,19 @@ pub fn paint_ex(fonts: &Fonts, para: &Para, r: Rect, ex: &[Excl]) -> (Vec<Prim>,
                     width: (style.size * 0.06).max(1.0),
                 });
             }
+            if let Some(url) = style.link.as_ref().filter(|_| ink_w > 0.0) {
+                let top = r.y + line.baseline - f.ascent * style.size;
+                let area = Rect::new(start_pen, top, ink_w, (f.ascent + f.descent) * style.size);
+                match links.last_mut() {
+                    // `[**a** b](u)` is two runs but one link.
+                    Some((l, a, u)) if *l == li && u == url => {
+                        let (x0, y0) = (a.x.min(area.x), a.y.min(area.y));
+                        let (x1, y1) = ((a.x + a.w).max(area.x + area.w), (a.y + a.h).max(area.y + area.h));
+                        *a = Rect::new(x0, y0, x1 - x0, y1 - y0);
+                    }
+                    _ => links.push((li, area, url.clone())),
+                }
+            }
             if style.strike {
                 // Through the middle of the Japanese, a little above the x-height's.
                 let y = r.y + line.baseline - style.size * 0.32;
@@ -1057,6 +1074,8 @@ pub fn paint_ex(fonts: &Fonts, para: &Para, r: Rect, ex: &[Excl]) -> (Vec<Prim>,
         }
     }
     deco.extend(runs);
+    // Last, so that they lie over the glyphs they cover.
+    deco.extend(links.into_iter().map(|(_, r, url)| Prim::Link { r, url }));
     let lp = LPara { align: para.align, wrap: para.wrap, prims: 0, lines };
     (deco, lay, lp)
 }
@@ -1071,7 +1090,7 @@ mod tests {
     }
 
     fn para(text: &str) -> Para {
-        let style = Style { font: FontId::Sans, size: 30.0, color: Color::WHITE, bg: None, underline: false, strike: false, rise: 0.0 };
+        let style = Style { font: FontId::Sans, size: 30.0, color: Color::WHITE, bg: None, underline: false, strike: false, rise: 0.0, link: None };
         Para { runs: vec![Run::new(text, style)], align: TextAlign::Left, line_height: 1.5, wrap: true, balance: false }
     }
 
@@ -1120,5 +1139,32 @@ mod tests {
         assert_eq!(l.overflow, 0.0);
         let first = l.lines.iter().find(|x| !x.glyphs.is_empty()).unwrap();
         assert!(first.top >= 100.0 - 0.5, "{}", first.top);
+    }
+
+    /// A link is an area over its text, after the glyphs, one per line it
+    /// takes: `[**a** b](u)` is two runs but one area.
+    #[test]
+    fn a_link_lies_over_its_text_once_per_line() {
+        let f = fonts();
+        let mut p = para("見て ");
+        let url: std::sync::Arc<str> = "https://example.com".into();
+        let link = Style { underline: true, link: Some(url.clone()), ..p.runs[0].style.clone() };
+        p.runs.push(Run::new("太字", Style { font: FontId::SansBold, ..link.clone() }));
+        p.runs.push(Run::new(" と本文", link));
+        let (prims, _, _) = paint(&f, &p, Rect::new(0.0, 0.0, 1000.0, 400.0));
+        let links: Vec<&Rect> = prims.iter().filter_map(|x| if let Prim::Link { r, url: u } = x { assert_eq!(u, &url); Some(r) } else { None }).collect();
+        assert_eq!(links.len(), 1);
+        assert!(matches!(prims.last(), Some(Prim::Link { .. })));
+        let glyphs: Vec<&GlyphRun> = prims.iter().filter_map(|x| if let Prim::Glyphs(g) = x { Some(g) } else { None }).collect();
+        // From the first linked glyph to the end of the text.
+        assert!((links[0].x - glyphs[1].x).abs() < 0.5, "{} {}", links[0].x, glyphs[1].x);
+        let last = glyphs.last().unwrap();
+        let end = last.x + last.glyphs.last().map_or(0.0, |g| g.pen + g.adv);
+        assert!((links[0].x + links[0].w - end).abs() < 0.5);
+
+        // Narrow enough to wrap: an area on each line.
+        let (prims, lay, _) = paint(&f, &p, Rect::new(0.0, 0.0, 90.0, 400.0));
+        assert!(lay.lines.len() > 1);
+        assert!(prims.iter().filter(|x| matches!(x, Prim::Link { .. })).count() > 1);
     }
 }

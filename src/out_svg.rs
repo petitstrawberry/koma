@@ -128,6 +128,19 @@ fn prim(p: &Prim, out: &mut String, glyphs: &mut GlyphSet) {
             }
             out.push_str("</g>");
         }
+        Prim::Link { r, url } => {
+            // Clear, over the text it covers: the text stays drawn as outlines.
+            write!(
+                out,
+                "<a href=\"{}\" target=\"_blank\" rel=\"noopener\"><rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" fill=\"none\" pointer-events=\"all\"/></a>",
+                esc(url),
+                f(r.x),
+                f(r.y),
+                f(r.w),
+                f(r.h)
+            )
+            .unwrap();
+        }
     }
 }
 
@@ -283,6 +296,7 @@ html,body{margin:0;height:100%;background:#16171a;overflow:hidden;font-family:sy
 #frame{position:relative;aspect-ratio:{{RATIO}};width:min(100vw,calc(100vh*{{RATIO}}));box-shadow:0 10px 40px rgba(0,0,0,.45)}
 svg.slide{position:absolute;inset:0;width:100%;height:100%;display:none}
 svg.slide.on{display:block}
+svg.slide a{cursor:pointer}
 .morph{transition:transform .6s cubic-bezier(.2,.7,.2,1)!important;transform-box:view-box;transform-origin:0 0}
 #bar{position:absolute;left:0;bottom:0;height:3px;background:#c8102e;transition:width .3s}
 #notes{position:absolute;right:16px;bottom:16px;max-width:42vw;max-height:40vh;overflow:auto;background:rgba(20,20,24,.92);color:#eee;padding:14px 18px;border-radius:12px;font-size:15px;line-height:1.6;white-space:pre-wrap;display:none}
@@ -305,6 +319,8 @@ function applyStep(svg, k){
     let v=1;
     for(const kv of g.dataset.op.split(',')){const [s,o]=kv.split(':');if(+s<=k)v=+o;}
     g.style.opacity=v;
+    // What is not shown yet cannot be clicked either.
+    g.style.pointerEvents=v>0?'':'none';
   }
 }
 function rect(g){return g.dataset.rect.split(',').map(Number)}
@@ -346,7 +362,7 @@ addEventListener('keydown',e=>{
   else if(e.key==='n'||e.key==='N') document.getElementById('notes').classList.toggle('on');
   else if(e.key==='f'||e.key==='F'){document.fullscreenElement?document.exitFullscreen():document.documentElement.requestFullscreen();}
 });
-document.getElementById('stage').addEventListener('click',e=>{(e.clientX<innerWidth/3)?prev():next();});
+document.getElementById('stage').addEventListener('click',e=>{if(e.target.closest('a'))return;(e.clientX<innerWidth/3)?prev():next();});
 const m=location.hash.match(/^#(\d+)(?:\.(\d+))?/);
 slides[0].classList.add('on');
 if(m){const i=Math.min(slides.length-1,Math.max(0,+m[1]-1));cur=i;slides[0].classList.remove('on');slides[i].classList.add('on');show(i,Math.min(+(m[2]||0),+slides[i].dataset.steps),false);} else show(0,0,false);

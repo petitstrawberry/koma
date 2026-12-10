@@ -100,6 +100,9 @@ pub enum Prim {
     Image { r: Rect, img: Arc<ImageData> },
     Line { a: (f32, f32), b: (f32, f32), color: Color, width: f32 },
     Poly { pts: Vec<(f32, f32)>, fill: Color },
+    /// Where a link may be followed: draws nothing; outputs that can follow
+    /// links put one over it. One per line the link takes.
+    Link { r: Rect, url: Arc<str> },
 }
 
 #[derive(Clone)]

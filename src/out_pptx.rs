@@ -72,6 +72,7 @@ fn esc(s: &str) -> String {
 const NS: &str = r#"xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main""#;
 const XML: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n";
 const REL_IMAGE: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/image";
+const REL_LINK: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink";
 
 pub fn pptx(deck: &LDeck, fonts: &Fonts, diags: &mut Diags) -> Result<Vec<u8>, String> {
     let mut media = Media::default();
@@ -85,7 +86,7 @@ pub fn pptx(deck: &LDeck, fonts: &Fonts, diags: &mut Diags) -> Result<Vec<u8>, S
         let n = i + 1;
         let morph = i > 0 && shares_key(&deck.slides[i - 1].root, &s.root);
         morphs += morph as usize;
-        let mut w = SlideWriter { fonts, next_id: 2, rels: Vec::new(), media: &mut media, effects: Vec::new(), used_fonts: &mut used_fonts };
+        let mut w = SlideWriter { fonts, next_id: 2, rels: Vec::new(), links: Vec::new(), media: &mut media, effects: Vec::new(), used_fonts: &mut used_fonts };
         let tree = w.slide(&s.root);
         w.uses(crate::text::FontId::Sans, &s.notes);
         clicks += w.effects.iter().filter(|e| e.step > 0).map(|e| e.step).collect::<BTreeSet<_>>().len();
@@ -95,6 +96,9 @@ pub fn pptx(deck: &LDeck, fonts: &Fonts, diags: &mut Diags) -> Result<Vec<u8>, S
         rels.push_str(&format!("<Relationship Id=\"rId2\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/notesSlide\" Target=\"../notesSlides/notesSlide{n}.xml\"/>"));
         for (id, target) in &w.rels {
             rels.push_str(&format!("<Relationship Id=\"{id}\" Type=\"{REL_IMAGE}\" Target=\"../media/{target}\"/>"));
+        }
+        for (id, url) in &w.links {
+            rels.push_str(&format!("<Relationship Id=\"{id}\" Type=\"{REL_LINK}\" Target=\"{}\" TargetMode=\"External\"/>", esc(url)));
         }
         let name = s.title.as_deref().map(|t| format!(" name=\"{}\"", esc(t))).unwrap_or_default();
         let xml = format!(
@@ -511,6 +515,8 @@ struct SlideWriter<'a> {
     next_id: u32,
     /// The slide's pictures: relationship id, file under media/.
     rels: Vec<(String, String)>,
+    /// The slide's links: relationship id, where it leads.
+    links: Vec<(String, String)>,
     media: &'a mut Media,
     effects: Vec<Effect>,
     used_fonts: &'a mut BTreeMap<usize, BTreeSet<char>>,
@@ -527,9 +533,23 @@ impl SlideWriter<'_> {
         if let Some((id, _)) = self.rels.iter().find(|(_, t)| t == target) {
             return id.clone();
         }
-        let id = format!("rId{}", self.rels.len() + 3);
+        let id = format!("rId{}", self.rels.len() + self.links.len() + 3);
         self.rels.push((id.clone(), target.to_string()));
         id
+    }
+
+    /// `<a:hlinkClick>` to `url`, in the colour of the text it is on, as
+    /// koma draws links, not the theme's link colour.
+    fn hlink(&mut self, url: &str) -> String {
+        let id = match self.links.iter().find(|(_, u)| u == url) {
+            Some((id, _)) => id.clone(),
+            None => {
+                let id = format!("rId{}", self.rels.len() + self.links.len() + 3);
+                self.links.push((id.clone(), url.to_string()));
+                id
+            }
+        };
+        format!("<a:hlinkClick r:id=\"{id}\"><a:extLst><a:ext uri=\"{{A12FA001-AC4F-418D-AE19-62706E023703}}\"><ahyp:hlinkClr xmlns:ahyp=\"http://schemas.microsoft.com/office/drawing/2018/hyperlinkcolor\" val=\"tx\"/></a:ext></a:extLst></a:hlinkClick>")
     }
 
     fn slide(&mut self, root: &LNode) -> String {
@@ -816,6 +836,13 @@ impl SlideWriter<'_> {
                 b.add(*r);
             }
             Prim::Glyphs(_) => unreachable!("glyphs are drawn by runs"),
+            Prim::Link { r, url } => {
+                // Text drawn as outlines: a clear shape over it that leads there.
+                let link = self.hlink(url);
+                let id = self.id();
+                write!(out, "<p:sp><p:nvSpPr><p:cNvPr id=\"{id}\" name=\"link {id}\">{link}</p:cNvPr><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr>{}<a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom><a:noFill/><a:ln><a:noFill/></a:ln></p:spPr></p:sp>", xfrm(*r)).unwrap();
+                b.add(*r);
+            }
         }
     }
 }
@@ -1113,7 +1140,8 @@ impl SlideWriter<'_> {
             FontId::MonoBold => esc(&self.fonts.get(FontId::SansBold).name),
             _ => face.clone(),
         };
-        format!("<a:rPr lang=\"ja-JP\" altLang=\"en-US\"{a} dirty=\"0\">{}{hl}<a:latin typeface=\"{face}\"/><a:ea typeface=\"{ea}\"/><a:cs typeface=\"{face}\"/></a:rPr>", solid(st.color))
+        let link = st.link.as_deref().map(|u| self.hlink(u)).unwrap_or_default();
+        format!("<a:rPr lang=\"ja-JP\" altLang=\"en-US\"{a} dirty=\"0\">{}{hl}<a:latin typeface=\"{face}\"/><a:ea typeface=\"{ea}\"/><a:cs typeface=\"{face}\"/>{link}</a:rPr>", solid(st.color))
     }
 
     fn run(&mut self, text: &str, st: &crate::text::Style) -> String {

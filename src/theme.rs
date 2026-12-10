@@ -484,7 +484,7 @@ impl<'a> Builder<'a> {
         let show_num = self.t.paginate && !s.attrs.has("nonum") && def.name != "title";
         if show_num {
             let (font, color) = if self.t.num_bold { (FontId::SansBold, self.fg) } else { (FontId::Sans, if self.on_accent { self.fg } else { self.t.muted }) };
-            let style = Style { font, size: self.t.small, color, bg: None, underline: false, strike: false, rise: 0.0 };
+            let style = Style { font, size: self.t.small, color, bg: None, underline: false, strike: false, rise: 0.0, link: None };
             let num = Node::new(Role::PageNumber, Kind::Text(para(vec![Run::new(number.to_string(), style)], TextAlign::Right, 1.2)));
             let mut corner = Node::new(Role::Decoration, Kind::Layer { h: Align::End, v: Align::End }).pad(Edges { top: 0.0, right: 40.0, bottom: 26.0, left: 0.0 });
             corner.children.push(num);
@@ -679,7 +679,7 @@ impl<'a> Builder<'a> {
     }
 
     fn style(&self, font: FontId, size: f32) -> Style {
-        Style { font, size: size * self.scale, color: self.fg, bg: None, underline: false, strike: false, rise: 0.0 }
+        Style { font, size: size * self.scale, color: self.fg, bg: None, underline: false, strike: false, rise: 0.0, link: None }
     }
 
     fn text_node(&mut self, role: Role, text: &Inlines, style: Style, align: TextAlign, lh: f32, b: &Block) -> Node {
@@ -1108,8 +1108,8 @@ impl<'a> Builder<'a> {
                     let t = if *num == 0 { "\u{2060}[?]".to_string() } else { format!("\u{2060}[{num}]") };
                     out.push(Run::new(t, Style { size: st.size * 0.62, rise: -st.size * 0.12, bg: None, underline: false, strike: false, ..st.clone() }));
                 }
-                Inline::Link(c, _) => {
-                    let s = Style { color: self.t.accent, underline: true, ..st.clone() };
+                Inline::Link(c, url) => {
+                    let s = Style { color: self.t.accent, underline: true, link: Some(url.as_str().into()), ..st.clone() };
                     self.runs_into(c, &s, out);
                 }
                 Inline::Span(c, attrs) => {

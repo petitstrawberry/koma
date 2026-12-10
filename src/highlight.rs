@@ -89,7 +89,7 @@ fn push(out: &mut Vec<Run>, text: &str, size: f32, color: Color, bold: bool) {
     if text.is_empty() {
         return;
     }
-    let style = Style { font: if bold { FontId::MonoBold } else { FontId::Mono }, size, color, bg: None, underline: false, strike: false, rise: 0.0 };
+    let style = Style { font: if bold { FontId::MonoBold } else { FontId::Mono }, size, color, bg: None, underline: false, strike: false, rise: 0.0, link: None };
     if let Some(last) = out.last_mut() {
         if last.style == style {
             last.text.push_str(text);

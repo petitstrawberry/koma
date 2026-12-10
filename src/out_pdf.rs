@@ -10,6 +10,8 @@ use crate::lir::*;
 use crate::source::Diags;
 use crate::text::Fonts;
 use crate::view::{ImageFormat, Role};
+use krilla::action::LinkAction;
+use krilla::annotation::{Annotation, LinkAnnotation, Target};
 use krilla::color::rgb;
 use krilla::destination::XyzDestination;
 use krilla::geom::{PathBuilder, Point, Size, Transform};
@@ -52,9 +54,15 @@ pub fn pdf(deck: &LDeck, fonts: &Fonts, opts: &PdfOptions, diags: &mut Diags) ->
             let canonical = step == s.steps;
             let mut page = doc.start_page_with(PageSettings::from_wh(deck.size.w, deck.size.h).unwrap());
             let mut surface = page.surface();
-            let mut ctx = Ctx { fonts: &kfonts, step, tagged: canonical };
+            let mut ctx = Ctx { fonts: &kfonts, step, tagged: canonical, links: Vec::new() };
             let nodes = ctx.node(&mut surface, &s.root, 1.0, false);
             surface.finish();
+            for (r, url) in ctx.links {
+                if let Some(rect) = krilla::geom::Rect::from_xywh(r.x, r.y, r.w, r.h) {
+                    let link = LinkAnnotation::new(rect, Target::Action(LinkAction::new(url.clone()).into()));
+                    page.add_annotation(Annotation::new_link(link, Some(url)));
+                }
+            }
             page.finish();
             if canonical {
                 let mut sec = TagGroup::new(Tag::Section);
@@ -115,6 +123,8 @@ struct Ctx<'a> {
     fonts: &'a [Font],
     step: u32,
     tagged: bool,
+    /// The links on the page drawn so far: their areas and where they lead.
+    links: Vec<(Rect, String)>,
 }
 
 fn rgbc(c: Color) -> rgb::Color {
@@ -261,6 +271,11 @@ impl Ctx<'_> {
     }
 
     fn prim(&mut self, s: &mut Surface, p: &Prim, artifact: bool, role: Role) -> Option<krilla::tagging::Identifier> {
+        if let Prim::Link { r, url } = p {
+            // Drawn nothing: an annotation over the page, added once the page is drawn.
+            self.links.push((*r, url.to_string()));
+            return None;
+        }
         // Backgrounds and shapes are decoration unless they belong to a figure.
         let shape_is_content = matches!(role, Role::DiagramNode | Role::Connector | Role::Figure | Role::Diagram);
         let tag = match p {
@@ -336,6 +351,7 @@ impl Ctx<'_> {
                     s.pop();
                 }
             }
+            Prim::Link { .. } => unreachable!("links are annotations"),
             Prim::Glyphs(run) => {
                 let gs: Vec<KrillaGlyph> = run
                     .glyphs
