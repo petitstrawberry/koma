@@ -37,7 +37,11 @@ struct Over {
 impl Over {
     fn add(&mut self, e: &Engine, c: &Node, placed: &LNode, limit: f32) {
         self.first.get_or_insert(c.span);
-        e.pieces(placed, limit, &mut self.pieces);
+        // In a child that draws nothing, as a slide's body under its header
+        // band, the padding is a margin: what is in it is past where that
+        // begins. A box that draws (code, a callout) is seen to its edge.
+        let pad = if placed.prims.is_empty() { c.boxm.pad.bottom } else { 0.0 };
+        e.pieces(placed, limit - pad, &mut self.pieces);
     }
 }
 
@@ -65,13 +69,15 @@ impl<'a> Engine<'a> {
             }
             last_past = past;
         }
+        let mut runs: Vec<Option<Span>> = runs.into_iter().map(Some).collect();
         if runs.is_empty() {
+            // Said all the same, if at no place.
             let from = child.or(stack.span);
-            runs.extend(from.map(|s| Span::new(s.start, end_of(stack).unwrap_or(s.end).max(s.end))));
+            runs.push(from.map(|s| Span::new(s.start, end_of(stack).unwrap_or(s.end).max(s.end))));
         }
         let message = format!("slide {}: from here on the content does not fit; it is {:.0}px too tall", self.slide, by);
         for span in runs {
-            self.diags.error(Some(span), message.clone()).hint("split the slide or shorten it; wrapping the content in `::: fit` lets it shrink");
+            self.diags.error(span, message.clone()).hint("split the slide or shorten it; wrapping the content in `::: fit` lets it shrink");
         }
     }
 

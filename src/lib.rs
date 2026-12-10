@@ -684,6 +684,25 @@ mod tests {
         std::fs::remove_dir_all(&root).unwrap();
     }
 
+    /// Under a header band, the body's margin is its padding: what runs
+    /// into the slide's edge is marked all the same.
+    #[test]
+    fn too_tall_under_a_header_band() {
+        let root = std::env::temp_dir().join(format!("koma-tall-band-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let deck = root.join("d.md");
+        let body: String = (1..=12).map(|i| format!("段落{i}\n\n")).collect();
+        let text = format!("---\nkoma: 1\ntheme: lab\n---\n\n## 見出し\n\n{body}最後\n");
+        std::fs::write(&deck, &text).unwrap();
+        let out = Session::new(Search::default()).compile(&deck, &Options::default());
+        let errors: Vec<_> = out.diagnostics().into_iter().filter(|d| d.severity == Severity::Error).collect();
+        assert!(!errors.is_empty(), "the slide does not fit");
+        let s = errors[0].span.clone().expect("at a place");
+        assert!(text[s.start..s.end].ends_with("最後"), "{:?}", &text[s.start..s.end]);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
     /// `<!-- -->` is a comment, over lines and slide breaks too; `#` in the
     /// front matter. Not in code.
     #[test]
