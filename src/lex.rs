@@ -11,8 +11,10 @@ use crate::theme;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
-    /// The `---` of the front matter and of a slide break.
+    /// The `---` of a slide break.
     Rule,
+    /// The `---` around the front matter.
+    MatterRule,
     /// A front matter key.
     Key,
     /// A front matter value.
@@ -61,7 +63,94 @@ pub enum Kind {
     Comment,
 }
 
+/// What a kind of token is to a colour theme. Every editor colours by
+/// these, so a deck reads alike in all of them: the theme decides the
+/// colour, koma decides which parts share one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Role {
+    /// Text like any other.
+    Plain,
+    Comment,
+    /// A word that decides what follows: a layout, `:::`.
+    Keyword,
+    /// `=`.
+    Operator,
+    /// The name of a kind of thing: a component.
+    Type,
+    /// The name of an attribute: a key, a flag.
+    AttributeName,
+    /// An id, as a tag's.
+    Tag,
+    /// Brackets that set something apart from the text.
+    Bracket,
+    String,
+    Number,
+    /// A constant that is not a number: a colour, a reference.
+    Constant,
+    /// A front matter key.
+    Key,
+    Heading,
+    /// A mark of Markdown's: a heading's `#`, a list's `-`.
+    Mark,
+    Code,
+    Math,
+    Strong,
+    Emphasis,
+    Link,
+}
+
+impl Role {
+    /// The TextMate scope themes know this role by.
+    pub fn scope(self) -> &'static str {
+        match self {
+            Role::Plain => "meta.separator",
+            Role::Comment => "comment",
+            Role::Keyword => "keyword.control",
+            Role::Operator => "keyword.operator",
+            Role::Type => "entity.name.type",
+            Role::AttributeName => "entity.other.attribute-name",
+            Role::Tag => "entity.name.tag",
+            Role::Bracket => "punctuation.section.embedded",
+            Role::String => "string",
+            Role::Number => "constant.numeric",
+            Role::Constant => "constant.other",
+            Role::Key => "entity.name.tag",
+            Role::Heading => "markup.heading",
+            Role::Mark => "punctuation.definition",
+            Role::Code => "markup.inline.raw",
+            Role::Math => "markup.math",
+            Role::Strong => "markup.bold",
+            Role::Emphasis => "markup.italic",
+            Role::Link => "markup.underline.link",
+        }
+    }
+}
+
 impl Kind {
+    pub fn role(self) -> Role {
+        match self {
+            Kind::Rule => Role::Plain,
+            Kind::MatterRule | Kind::Comment => Role::Comment,
+            Kind::Key => Role::Key,
+            Kind::Value | Kind::AttrValue => Role::String,
+            Kind::Layout | Kind::Fence => Role::Keyword,
+            Kind::HeadingMark | Kind::Marker => Role::Mark,
+            Kind::Heading => Role::Heading,
+            Kind::Component | Kind::Plugin => Role::Type,
+            Kind::Brace => Role::Bracket,
+            Kind::AttrId => Role::Tag,
+            Kind::AttrFlag | Kind::AttrKey => Role::AttributeName,
+            Kind::AttrEquals => Role::Operator,
+            Kind::AttrNumber => Role::Number,
+            Kind::AttrColor | Kind::Reference => Role::Constant,
+            Kind::Code => Role::Code,
+            Kind::Math => Role::Math,
+            Kind::Strong => Role::Strong,
+            Kind::Emphasis => Role::Emphasis,
+            Kind::Link => Role::Link,
+        }
+    }
+
     /// Whether this is koma's own notation, not Markdown's: what an editor
     /// that already colours Markdown still needs from koma.
     pub fn is_koma(self) -> bool {
@@ -123,12 +212,12 @@ fn lex_line(l: &str, state: State, out: &mut Out) -> State {
     let lead = l.len() - trimmed.len();
     match state {
         State::Start if l.trim_end() == "---" => {
-            out.push(0, 3, Kind::Rule);
+            out.push(0, 3, Kind::MatterRule);
             return State::FrontMatter;
         }
         State::FrontMatter => {
             if l.trim_end() == "---" {
-                out.push(0, 3, Kind::Rule);
+                out.push(0, 3, Kind::MatterRule);
                 return State::Body;
             }
             match l.find(':') {
@@ -477,7 +566,8 @@ mod tests {
         has(&t, "<!-- メモ", Comment);
         has(&t, "続き -->", Comment);
         has(&t, "`c`", Code);
-        assert_eq!(t.iter().filter(|(_, k)| *k == Rule).count(), 4, "two for the front matter, two slide breaks: {t:?}");
+        assert_eq!(t.iter().filter(|(_, k)| *k == MatterRule).count(), 2, "{t:?}");
+        assert_eq!(t.iter().filter(|(_, k)| *k == Rule).count(), 2, "the slide breaks: {t:?}");
         assert_eq!(t.iter().filter(|(_, k)| *k == Layout).count(), 1, "not the one in code, nor the one in a comment: {t:?}");
         assert!(!t.iter().any(|(s, k)| *k == Strong && s.contains("no")), "nothing is told apart inside code");
         assert!(!t.iter().any(|(s, k)| k.is_koma() && s.contains("pi")), "nor inside math");

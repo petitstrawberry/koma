@@ -2,7 +2,7 @@
   "name": "koma",
   "displayName": "koma",
   "description": "Highlighting, snippets, completion, hints and diagnostics for koma slide decks, from koma's own language server",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "publisher": "petitstrawberry",
   "license": "MIT OR Apache-2.0",
   "repository": {
@@ -118,7 +118,7 @@
             "keyword.control.container.koma"
           ],
           "komaComponent": [
-            "support.class.component.koma"
+            "entity.name.type.component.koma"
           ],
           "komaPlugin": [
             "entity.name.type.component.koma"

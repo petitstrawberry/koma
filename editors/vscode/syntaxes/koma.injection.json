@@ -50,7 +50,7 @@
           "name": "punctuation.definition.container.koma keyword.control.container.koma"
         },
         "2": {
-          "name": "support.class.component.koma"
+          "name": "entity.name.type.component.koma"
         },
         "3": {
           "name": "entity.name.type.component.koma"
@@ -174,7 +174,7 @@
           "name": "punctuation.definition.container.koma keyword.control.container.koma"
         },
         "2": {
-          "name": "support.class.component.koma"
+          "name": "entity.name.type.component.koma"
         },
         "3": {
           "name": "entity.name.type.component.koma"

@@ -87,28 +87,27 @@ fn range(text: &str, start: usize, end: usize) -> Value {
     json!({ "start": position(text, start), "end": position(text, end) })
 }
 
-/// The token types `koma lsp` answers with, by their number. An editor maps
-/// each to a colour of its theme.
-const TOKEN_TYPES: [&str; 13] = ["komaLayout", "komaFence", "komaComponent", "komaPlugin", "komaBrace", "komaId", "komaFlag", "komaKey", "komaEquals", "komaValue", "komaNumber", "komaColor", "komaReference"];
+/// The token types `koma lsp` answers with, by their number, and the kind
+/// each stands for. An editor maps each to a colour of its theme, by the
+/// kind's role.
+const TOKEN_TYPES: [(&str, lex::Kind); 13] = [
+    ("komaLayout", lex::Kind::Layout),
+    ("komaFence", lex::Kind::Fence),
+    ("komaComponent", lex::Kind::Component),
+    ("komaPlugin", lex::Kind::Plugin),
+    ("komaBrace", lex::Kind::Brace),
+    ("komaId", lex::Kind::AttrId),
+    ("komaFlag", lex::Kind::AttrFlag),
+    ("komaKey", lex::Kind::AttrKey),
+    ("komaEquals", lex::Kind::AttrEquals),
+    ("komaValue", lex::Kind::AttrValue),
+    ("komaNumber", lex::Kind::AttrNumber),
+    ("komaColor", lex::Kind::AttrColor),
+    ("komaReference", lex::Kind::Reference),
+];
 
 fn token_type(kind: lex::Kind) -> Option<u32> {
-    let name = match kind {
-        lex::Kind::Layout => "komaLayout",
-        lex::Kind::Fence => "komaFence",
-        lex::Kind::Component => "komaComponent",
-        lex::Kind::Plugin => "komaPlugin",
-        lex::Kind::Brace => "komaBrace",
-        lex::Kind::AttrId => "komaId",
-        lex::Kind::AttrFlag => "komaFlag",
-        lex::Kind::AttrKey => "komaKey",
-        lex::Kind::AttrEquals => "komaEquals",
-        lex::Kind::AttrValue => "komaValue",
-        lex::Kind::AttrNumber => "komaNumber",
-        lex::Kind::AttrColor => "komaColor",
-        lex::Kind::Reference => "komaReference",
-        _ => return None,
-    };
-    TOKEN_TYPES.iter().position(|t| *t == name).map(|i| i as u32)
+    TOKEN_TYPES.iter().position(|(_, k)| *k == kind).map(|i| i as u32)
 }
 
 /// A deck's koma notation as LSP semantic tokens: five numbers a token, each
@@ -335,7 +334,7 @@ impl Server {
                     "completionProvider": { "triggerCharacters": [" ", ":", "{", ".", "=", "(", "/"] },
                     "hoverProvider": true,
                     // koma's own notation only: the editor's Markdown colours the rest.
-                    "semanticTokensProvider": { "legend": { "tokenTypes": TOKEN_TYPES, "tokenModifiers": [] }, "full": true },
+                    "semanticTokensProvider": { "legend": { "tokenTypes": TOKEN_TYPES.map(|(n, _)| n), "tokenModifiers": [] }, "full": true },
                 },
                 "serverInfo": { "name": "koma", "version": env!("CARGO_PKG_VERSION") },
             })),
@@ -553,6 +552,24 @@ mod tests {
         // Markdown that is not a deck is left alone.
         notify(&mut s, "textDocument/didOpen", json!({ "textDocument": { "uri": "file:///n.md", "version": 1, "text": "# 題\n\n::: callout\n:::\n" } }));
         assert_eq!(request(&mut s, 3, "textDocument/semanticTokens/full", json!({ "textDocument": { "uri": "file:///n.md" } }))["data"], json!([]));
+    }
+
+    /// The VS Code extension says which scope each token type is coloured
+    /// by. It must be the scope of the kind's role, or the two would drift.
+    #[test]
+    fn the_extension_colours_by_the_roles() {
+        let package: Value = serde_json::from_str(include_str!("../editors/vscode/package.json")).unwrap();
+        let scopes = &package["contributes"]["semanticTokenScopes"][0]["scopes"];
+        let declared: Vec<&str> = package["contributes"]["semanticTokenTypes"].as_array().unwrap().iter().map(|t| t["id"].as_str().unwrap()).collect();
+        assert_eq!(declared, TOKEN_TYPES.map(|(n, _)| n));
+        for (name, kind) in TOKEN_TYPES {
+            assert!(kind.is_koma(), "{name}");
+            let scope = scopes[name][0].as_str().unwrap_or_else(|| panic!("no scope for {name}"));
+            let role = kind.role().scope();
+            assert!(scope == role || scope.starts_with(&format!("{role}.")), "{name} is coloured by `{scope}`, not by `{role}`");
+            // And the grammar, which colours when there is no server, has it too.
+            assert!(include_str!("../editors/vscode/syntaxes/koma.injection.json").contains(scope), "the grammar has no `{scope}`");
+        }
     }
 
     #[test]
