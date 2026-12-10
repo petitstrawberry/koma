@@ -638,8 +638,10 @@ mod tests {
             let d = out.diagnostics().into_iter().find(|d| d.severity == Severity::Error).expect("an error");
             assert!(d.message.contains("too tall"), "{}", d.message);
             let span = d.span.clone().unwrap();
-            // The line it starts on (the body's first is 7), and that it runs to the end.
-            assert!(span.end >= out.text().unwrap().trim_end().len(), "{span:?}");
+            // The line it starts on (the body's first is 7), and that it runs
+            // to the last thing that does not fit: past it, only fences.
+            let rest = &out.text().unwrap()[span.end..];
+            assert!(rest.lines().all(|l| l.trim().is_empty() || l.trim() == ":::" || l.trim() == "```"), "{span:?} {rest:?}");
             d.line.unwrap()
         };
         let lines = |n: usize, what: &str| (1..=n).map(|i| format!("{what}{i}\n")).collect::<String>();
@@ -652,6 +654,33 @@ mod tests {
         // Code, by the line; a list inside a callout, by the item.
         assert_eq!(at(format!("```\n{}```\n", lines(22, "let a = "))), 23);
         assert_eq!(at(format!("::: callout\n{}:::\n", lines(13, "- 中 "))), 18);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// What does not fit is marked and nothing more: not a column that
+    /// fits, nor the fences that close the blocks. Each run that does not
+    /// fit is marked.
+    #[test]
+    fn too_tall_marks_only_what_does_not_fit() {
+        let root = std::env::temp_dir().join(format!("koma-tall-cols-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let deck = root.join("d.md");
+        let left: String = (1..=13).map(|i| format!("- 左{i}\n")).collect();
+        let text = format!("---\nkoma: 1\n---\n\n## 見出し\n\n::: columns\n::: col\n{left}:::\n::: col\n右\n:::\n:::\n\nあと\n");
+        std::fs::write(&deck, &text).unwrap();
+        let out = Session::new(Search::default()).compile(&deck, &Options::default());
+        let marked: Vec<&str> = out
+            .diagnostics()
+            .into_iter()
+            .filter(|d| d.severity == Severity::Error)
+            .map(|d| d.span.clone().unwrap())
+            .map(|s| &text[s.start..s.end])
+            .collect();
+        assert_eq!(marked.len(), 2, "{marked:?}");
+        assert!(marked[0].starts_with("- 左") && marked[0].ends_with("- 左13"), "{marked:?}");
+        assert!(!marked[0].contains(":::") && !marked[0].contains('右'), "{marked:?}");
+        assert_eq!(marked[1], "あと");
         std::fs::remove_dir_all(&root).unwrap();
     }
 

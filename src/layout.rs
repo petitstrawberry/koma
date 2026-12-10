@@ -26,48 +26,95 @@ pub struct Engine<'a> {
 
 const EPS: f32 = 0.5;
 
+/// What of a stack reaches below its bottom: where the first such child
+/// starts in the source, and the pieces of all of them.
+#[derive(Default)]
+struct Over {
+    first: Option<Option<Span>>,
+    pieces: Vec<(Span, bool)>,
+}
+
+impl Over {
+    fn add(&mut self, e: &Engine, c: &Node, placed: &LNode, limit: f32) {
+        self.first.get_or_insert(c.span);
+        e.pieces(placed, limit, &mut self.pieces);
+    }
+}
+
 impl<'a> Engine<'a> {
     pub fn new(fonts: &'a Fonts, diags: &'a mut Diags, slide: usize) -> Engine<'a> {
         Engine { fonts, diags, slide, src: "", fit: HashMap::new() }
     }
 
-    /// Says that a stack's content is too tall, at what does not fit: from
-    /// the first line, item or block that passes `limit` to the stack's end.
-    fn too_tall(&mut self, stack: &Node, child: &Node, placed: &LNode, limit: f32, by: f32) {
+    /// Says that a stack's content is too tall, at what does not fit: each
+    /// run of lines, items or blocks, in reading order, that passes `limit`.
+    /// What fits between them (a column that is short enough, the fences
+    /// that close a block) is not marked.
+    fn too_tall(&mut self, stack: &Node, over: Over, by: f32) {
         fn end_of(n: &Node) -> Option<usize> {
             n.children.iter().filter_map(end_of).chain(n.span.map(|s| s.end)).max()
         }
-        let from = self.first_past(placed, limit).or(child.span).or(stack.span);
-        let span = from.map(|s| Span::new(s.start, end_of(stack).unwrap_or(s.end).max(s.end)));
-        self.diags
-            .error(span, format!("slide {}: from here on the content does not fit; it is {:.0}px too tall", self.slide, by))
-            .hint("split the slide or shorten it; wrapping the content in `::: fit` lets it shrink");
+        let Some(child) = over.first else { return };
+        let mut runs: Vec<Span> = Vec::new();
+        let mut last_past = false;
+        for (s, past) in over.pieces {
+            match runs.last_mut() {
+                Some(r) if past && last_past => r.end = r.end.max(s.end),
+                _ if past => runs.push(s),
+                _ => {}
+            }
+            last_past = past;
+        }
+        if runs.is_empty() {
+            let from = child.or(stack.span);
+            runs.extend(from.map(|s| Span::new(s.start, end_of(stack).unwrap_or(s.end).max(s.end))));
+        }
+        let message = format!("slide {}: from here on the content does not fit; it is {:.0}px too tall", self.slide, by);
+        for span in runs {
+            self.diags.error(Some(span), message.clone()).hint("split the slide or shorten it; wrapping the content in `::: fit` lets it shrink");
+        }
     }
 
-    /// The first piece of a placed node, in reading order, that reaches below `limit`.
-    fn first_past(&self, n: &LNode, limit: f32) -> Option<Span> {
+    /// The pieces of a placed node, in reading order, and whether each
+    /// reaches below `limit`: the smallest that have a place in the source,
+    /// a paragraph that breaks where its source does by its lines. A node
+    /// that draws, below `limit` where none of its pieces is (a box whose
+    /// text fits but whose frame does not), is a piece itself.
+    fn pieces(&self, n: &LNode, limit: f32, out: &mut Vec<(Span, bool)>) {
+        let past = n.rect.bottom() > limit + EPS;
+        let mut inner = Vec::new();
         for c in &n.children {
-            if c.rect.bottom() > limit + EPS {
-                if let Some(s) = self.first_past(c, limit) {
-                    return Some(s);
-                }
-            }
+            self.pieces(c, limit, &mut inner);
         }
-        let s = n.span?;
-        // A paragraph that breaks where its source does: the source line.
-        let (Some(text), Some(source)) = (n.text.as_deref(), self.src.get(s.start..s.end)) else { return Some(s) };
+        // A block that draws nothing of its own, as a column stretched to the
+        // height of the row, is no more than what is in it.
+        if !inner.is_empty() && (!past || n.prims.is_empty() || inner.iter().any(|(_, p)| *p)) {
+            out.extend(inner);
+            return;
+        }
+        let Some(s) = n.span else { return out.extend(inner) };
+        match self.past_line(n, s, limit) {
+            Some(at) if past && at > s.start => out.extend([(Span::new(s.start, at), false), (Span::new(at, s.end), true)]),
+            _ => out.push((s, past)),
+        }
+    }
+
+    /// Where, in a paragraph that breaks where its source does, the first
+    /// source line that reaches below `limit` starts.
+    fn past_line(&self, n: &LNode, s: Span, limit: f32) -> Option<usize> {
+        let (text, source) = (n.text.as_deref()?, self.src.get(s.start..s.end)?);
         let breaks = text.matches('\n').count();
         if breaks == 0 || breaks != source.matches('\n').count() {
-            return Some(s);
+            return None;
         }
         let runs = n.prims.iter().filter_map(|p| if let Prim::Glyphs(g) = p { Some(g) } else { None });
         if runs.clone().map(|g| g.text.matches('\n').count()).sum::<usize>() != breaks {
-            return Some(s);
+            return None;
         }
         let above: usize = runs.filter(|g| g.y + g.size * 0.25 <= limit + EPS).map(|g| g.text.matches('\n').count()).sum();
         let at = source.match_indices('\n').nth(above.wrapping_sub(1)).map_or(0, |(i, _)| i + 1);
         let at = at + (source[at..].len() - source[at..].trim_start().len());
-        Some(Span::new(s.start + at, s.end))
+        Some(s.start + at)
     }
 
     // ------------------------------------------------------------------ measure
@@ -293,19 +340,19 @@ impl<'a> Engine<'a> {
                     Align::End => inner.y + (inner.h - total).max(0.0),
                     _ => inner.y,
                 };
-                let mut reported = false;
+                let limit = inner.bottom() + n.frame.spill;
+                let mut over = Over::default();
                 for (c, s) in n.children.iter().zip(&sizes) {
                     let (x, w) = cross_place(*cross, inner.x, inner.w, s.w);
                     let cr = Rect::new(x, y, w, s.h);
                     let placed = self.place(c, cr);
-                    let limit = inner.bottom() + n.frame.spill;
-                    if !reported && cr.bottom() > limit + EPS {
-                        reported = true;
-                        self.too_tall(n, c, &placed, limit, total - inner.h - n.frame.spill);
+                    if cr.bottom() > limit + EPS {
+                        over.add(self, c, &placed, limit);
                     }
                     out.children.push(placed);
                     y += s.h + gap;
                 }
+                self.too_tall(n, over, total - inner.h - n.frame.spill);
             }
             Kind::Stack { axis: Axis::H, gap, cross, .. } => {
                 let sizes = self.hstack_sizes(n, inner.w, *gap);
@@ -540,18 +587,18 @@ impl<'a> Engine<'a> {
             Align::End => (inner.h - plan.total).max(0.0),
             _ => 0.0,
         };
-        let mut reported = false;
+        let limit = inner.bottom() + n.frame.spill;
+        let mut over = Over::default();
         for ((c, r), cex) in n.children.iter().zip(&plan.rects).zip(&plan.ex) {
             let (x, w) = if c.frame.float.is_some() || r.w < inner.w { (r.x, r.w) } else { cross_place(cross, 0.0, inner.w, r.w) };
             let cr = Rect::new(inner.x + x, inner.y + dy + r.y, w, r.h);
             let placed = self.place_ex(c, cr, cex);
-            let limit = inner.bottom() + n.frame.spill;
-            if !reported && cr.bottom() > limit + EPS && ex.is_empty() {
-                reported = true;
-                self.too_tall(n, c, &placed, limit, plan.total - inner.h - n.frame.spill);
+            if cr.bottom() > limit + EPS && ex.is_empty() {
+                over.add(self, c, &placed, limit);
             }
             out.children.push(placed);
         }
+        self.too_tall(n, over, plan.total - inner.h - n.frame.spill);
     }
 
     /// Column widths, CSS auto-layout style: max-content when it fits, else
