@@ -38,6 +38,67 @@ impl Palette {
     }
 }
 
+/// Whether a code block's language is koma's own notation.
+pub fn is_koma(lang: Option<&str>) -> bool {
+    matches!(lang, Some("koma"))
+}
+
+/// The lines of a block of koma's own notation, coloured by the tokenizer
+/// the editors use: a deck's source on a slide reads as it does in an
+/// editor. The whole block is read at once, as a deck is, so a line is
+/// coloured by what comes before it (a code block, a comment).
+pub fn koma_lines(lines: &[String], size: f32, fg: Color, colors: &CodeColors) -> Vec<Vec<Run>> {
+    use crate::lex::Role;
+    let text = lines.join("\n");
+    let tokens = crate::lex::tokens(&text);
+    let mut at = 0;
+    lines
+        .iter()
+        .map(|line| {
+            let (start, end) = (at, at + line.len());
+            at = end + 1;
+            // A later token may lie inside an earlier one: the innermost wins.
+            let mut roles = vec![Role::Plain; line.len()];
+            for t in tokens.iter().filter(|t| t.start < end && t.end > start) {
+                roles[t.start.max(start) - start..t.end.min(end) - start].fill(t.kind.role());
+            }
+            let mut out = Vec::new();
+            if line.is_empty() {
+                push(&mut out, " ", size, fg, false);
+            }
+            for (i, c) in line.char_indices() {
+                let (color, bold) = match roles[i] {
+                    Role::Keyword => (colors.keyword, true),
+                    Role::Mark | Role::Key => (colors.keyword, false),
+                    Role::Type | Role::Tag => (colors.type_, false),
+                    Role::AttributeName | Role::Number | Role::Constant => (colors.number, false),
+                    Role::String | Role::Code | Role::Math | Role::Link => (colors.string, false),
+                    Role::Comment | Role::Operator | Role::Bracket => (colors.comment, false),
+                    Role::Heading | Role::Strong => (fg, true),
+                    Role::Plain | Role::Emphasis => (fg, false),
+                };
+                push(&mut out, &line[i..i + c.len_utf8()], size, color, bold);
+            }
+            out
+        })
+        .collect()
+}
+
+/// Adds text to the runs, to the last one when it has the same style.
+fn push(out: &mut Vec<Run>, text: &str, size: f32, color: Color, bold: bool) {
+    if text.is_empty() {
+        return;
+    }
+    let style = Style { font: if bold { FontId::MonoBold } else { FontId::Mono }, size, color, bg: None, underline: false, rise: 0.0 };
+    if let Some(last) = out.last_mut() {
+        if last.style == style {
+            last.text.push_str(text);
+            return;
+        }
+    }
+    out.push(Run::new(text, style));
+}
+
 pub fn runs(lang: Option<&str>, line: &str, size: f32, fg: Color, colors: &CodeColors) -> Vec<Run> {
     let kw: &[&str] = match lang {
         Some("rust" | "rs") => RUST,
@@ -52,19 +113,7 @@ pub fn runs(lang: Option<&str>, line: &str, size: f32, fg: Color, colors: &CodeC
     };
     let CodeColors { keyword: c_kw, string: c_str, comment: c_com, number: c_num, type_: c_ty } = *colors;
     let mut out: Vec<Run> = Vec::new();
-    let push = |out: &mut Vec<Run>, text: &str, color: Color, bold: bool| {
-        if text.is_empty() {
-            return;
-        }
-        let style = Style { font: if bold { FontId::MonoBold } else { FontId::Mono }, size, color, bg: None, underline: false, rise: 0.0 };
-        if let Some(last) = out.last_mut() {
-            if last.style == style {
-                last.text.push_str(text);
-                return;
-            }
-        }
-        out.push(Run::new(text, style));
-    };
+    let push = |out: &mut Vec<Run>, text: &str, color: Color, bold: bool| push(out, text, size, color, bold);
     if line.is_empty() {
         push(&mut out, " ", fg, false);
         return out;
@@ -113,4 +162,33 @@ pub fn runs(lang: Option<&str>, line: &str, size: f32, fg: Color, colors: &CodeC
         i += c.len_utf8();
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// koma's notation is coloured as the editors colour it, and a line by
+    /// what comes before it in the block.
+    #[test]
+    fn koma_is_coloured_as_in_an_editor() {
+        let c = Palette::GitHub.colors();
+        let fg = Color::hex("#000000").unwrap();
+        let lines: Vec<String> = ["::: canvas {h=200}", ":: box {#me x=0} 僕", ":::", "", "```rust", "::: not a block", "```"].map(String::from).to_vec();
+        let runs = koma_lines(&lines, 20.0, fg, &c);
+        assert_eq!(runs.len(), lines.len());
+        let color = |line: usize, text: &str| runs[line].iter().find(|r| r.text == text).map(|r| r.style.color);
+        assert_eq!(color(0, ":::"), Some(c.keyword));
+        assert_eq!(color(0, "canvas"), Some(c.type_));
+        assert_eq!(color(0, "h"), Some(c.number));
+        assert_eq!(color(0, "{"), Some(c.comment));
+        assert_eq!(color(1, "::"), Some(c.keyword));
+        assert_eq!(color(1, "box"), Some(c.type_));
+        assert_eq!(color(1, "#me"), Some(c.type_));
+        assert_eq!(color(1, " 僕"), Some(fg), "{:?}", runs[1]);
+        assert_eq!(color(3, " "), Some(fg), "an empty line keeps its height");
+        assert_eq!(color(5, "::: not a block"), Some(c.string), "inside a code block, all of it is code");
+        // Other languages are not read as koma.
+        assert!(is_koma(Some("koma")) && !is_koma(Some("md")) && !is_koma(None));
+    }
 }

@@ -730,8 +730,13 @@ impl<'a> Builder<'a> {
                 check_attrs(self.diags, &b.attrs, b.span, "a code block", CODE_ATTRS.0, CODE_ATTRS.1);
                 let size = t.code * b.attrs.num("size", b.span, self.diags).unwrap_or(1.0) * self.scale;
                 let mut kids = Vec::new();
+                let mut koma = crate::highlight::is_koma(lang.as_deref())
+                    .then(|| crate::highlight::koma_lines(lines, size, self.fg, &self.t.code_colors).into_iter());
                 for (i, line) in lines.iter().enumerate() {
-                    let runs = crate::highlight::runs(lang.as_deref(), line, size, self.fg, &self.t.code_colors);
+                    let runs = match koma.as_mut().and_then(|k| k.next()) {
+                        Some(runs) => runs,
+                        None => crate::highlight::runs(lang.as_deref(), line, size, self.fg, &self.t.code_colors),
+                    };
                     let mut op = Vec::new();
                     for h in highlights {
                         op.push((h.step, if h.lines.contains(&(i + 1)) { 1.0 } else { 0.3 }));
