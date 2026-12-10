@@ -33,11 +33,11 @@ impl Args {
     }
 }
 
-const FORMATS: &[&str] = &["pdf", "html", "svg", "png", "json"];
+const FORMATS: &[&str] = &["pdf", "html", "svg", "png", "json", "pptx"];
 
 fn usage() -> ExitCode {
     eprintln!(
-        "usage: koma <build|check|watch> <deck.md> [-o DIR] [--pdf] [--html] [--svg] [--png] [--json] [--handout] [--force] [--strict] [--embed]\n\
+        "usage: koma <build|check|watch> <deck.md> [-o DIR] [--pdf] [--html] [--svg] [--png] [--json] [--pptx] [--handout] [--force] [--strict] [--embed]\n\
        koma watch <deck.md> [--pdf] [--html] [--port N]\n\
        koma new <deck.md> [--theme NAME]\n\
        koma theme [NAME]\n\
@@ -53,6 +53,7 @@ fn usage() -> ExitCode {
          watch   rebuild on every change and open the result (default: --pdf)\n\
                  --pdf   open the PDF in the system viewer\n\
                  --html  serve the HTML and open it in the browser; it reloads itself\n\n\
+         --pptx     a PowerPoint deck: text as text boxes, steps as click animations
          --handout  one page per slide (its final step) in PDF/SVG/PNG\n\
          --force    write outputs even when there are errors\n\
          --strict   warnings are errors\n\
@@ -286,6 +287,7 @@ fn compile_in(session: &mut Session, args: &Args, live: bool) -> Outcome {
                 "pdf" => Format::Pdf,
                 "html" => Format::Html,
                 "json" => Format::Json,
+                "pptx" => Format::Pptx,
                 // PNG is drawn from the SVG by rsvg-convert.
                 "svg" | "png" => Format::Svg,
                 _ => unreachable!(),
@@ -300,7 +302,7 @@ fn compile_in(session: &mut Session, args: &Args, live: bool) -> Outcome {
     let mut out = session.compile(&args.input, &Options { formats, handout: args.handout, force: args.force, strict: args.strict });
     let mut produced = Vec::new();
     let mut failed = Vec::new();
-    let has_outputs = out.pdf.is_some() || out.html.is_some() || out.json.is_some() || !out.svg.is_empty();
+    let has_outputs = out.pdf.is_some() || out.html.is_some() || out.json.is_some() || out.pptx.is_some() || !out.svg.is_empty();
     if build && has_outputs {
         let out_dir = args.out_dir();
         let stem = args.input.file_stem().unwrap_or_default().to_string_lossy().to_string();
@@ -343,6 +345,11 @@ fn compile_in(session: &mut Session, args: &Args, live: bool) -> Outcome {
                     "json" => {
                         if let Some(j) = &out.json {
                             write(out_dir.join(format!("{stem}.layout.json")), j.as_bytes(), &mut produced, &mut failed);
+                        }
+                    }
+                    "pptx" => {
+                        if let Some(b) = &out.pptx {
+                            write(out_dir.join(format!("{stem}.pptx")), b, &mut produced, &mut failed);
                         }
                     }
                     "svg" | "png" => {

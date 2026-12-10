@@ -296,6 +296,7 @@ impl<'a> Engine<'a> {
             prims: Vec::new(),
             children: Vec::new(),
             text: None,
+            para: None,
         };
         let b = &n.boxm;
         // An image's border is drawn over the image (below, the image would hide it).
@@ -308,7 +309,9 @@ impl<'a> Engine<'a> {
         let inner = r.inset(b.pad);
         match &n.kind {
             Kind::Text(p) => {
-                let (prims, lay) = text::paint(self.fonts, p, inner);
+                let (prims, lay, mut para) = text::paint(self.fonts, p, inner);
+                para.prims = out.prims.len();
+                out.para = Some(std::sync::Arc::new(para));
                 out.prims.extend(prims);
                 out.text = Some(p.runs.iter().map(|r| r.text.as_str()).collect());
                 if lay.overflow > EPS {
@@ -548,7 +551,7 @@ impl<'a> Engine<'a> {
                 return self.place(n, Rect::new(r.x + shift, r.y, (r.w - shift).max(0.0), r.h));
             }
         }
-        let mut out = LNode { key: n.key.clone(), role: n.role, span: n.span, rect: r, op: n.op.clone(), prims: Vec::new(), children: Vec::new(), text: None };
+        let mut out = LNode { key: n.key.clone(), role: n.role, span: n.span, rect: r, op: n.op.clone(), prims: Vec::new(), children: Vec::new(), text: None, para: None };
         let b = &n.boxm;
         if b.fill.is_some() || b.stroke.is_some() {
             out.prims.push(Prim::Rect { r, fill: b.fill, stroke: b.stroke, radius: b.radius });
@@ -557,7 +560,9 @@ impl<'a> Engine<'a> {
         let iex: Vec<Excl> = ex.iter().map(|e| e.shift(-b.pad.left, -b.pad.top)).collect();
         match &n.kind {
             Kind::Text(p) => {
-                let (prims, lay) = text::paint_ex(self.fonts, p, inner, &iex);
+                let (prims, lay, mut para) = text::paint_ex(self.fonts, p, inner, &iex);
+                para.prims = out.prims.len();
+                out.para = Some(std::sync::Arc::new(para));
                 out.prims.extend(prims);
                 out.text = Some(p.runs.iter().map(|r| r.text.as_str()).collect());
                 if lay.overflow > EPS {

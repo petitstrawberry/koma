@@ -1,7 +1,7 @@
 //! Fonts, shaping and line breaking. Done once, here, for every output.
 
 use crate::base::{Color, Rect};
-use crate::lir::{GlyphRun, PGlyph, Prim};
+use crate::lir::{GlyphRun, LLine, LPara, PGlyph, Piece, Prim};
 use crate::source::Diags;
 use rustybuzz::{Face, UnicodeBuffer};
 use std::collections::HashMap;
@@ -447,7 +447,7 @@ struct Shaped {
 
 /// Fonts to try, in order, for characters the given font has no glyph for.
 /// Code falls back to the text face of the same weight; the text faces are last.
-fn fallbacks(id: FontId) -> &'static [FontId] {
+pub fn fallbacks(id: FontId) -> &'static [FontId] {
     match id {
         FontId::Sans => &[FontId::Sans],
         FontId::SansBold => &[FontId::SansBold, FontId::Sans],
@@ -918,19 +918,44 @@ pub fn measure_ex(fonts: &Fonts, para: &Para, max_w: f32, ex: &[Excl]) -> (f32, 
     (l.width, l.height)
 }
 
-/// Lay out and emit drawing primitives inside `r`.
-pub fn paint(fonts: &Fonts, para: &Para, r: Rect) -> (Vec<Prim>, ParaLayout) {
+/// Lay out and emit drawing primitives inside `r`, and the paragraph as text
+/// for outputs that set it themselves.
+pub fn paint(fonts: &Fonts, para: &Para, r: Rect) -> (Vec<Prim>, ParaLayout, LPara) {
     paint_ex(fonts, para, r, &[])
 }
 
 /// Like `paint`, keeping clear of `ex` (in the coordinates of `r`).
-pub fn paint_ex(fonts: &Fonts, para: &Para, r: Rect, ex: &[Excl]) -> (Vec<Prim>, ParaLayout) {
+pub fn paint_ex(fonts: &Fonts, para: &Para, r: Rect, ex: &[Excl]) -> (Vec<Prim>, ParaLayout, LPara) {
     let lay = layout_para_ex(fonts, para, r.w, ex);
     let sh = shape(fonts, para);
     let g = &sh.glyphs;
     let mut deco = Vec::new();
     let mut runs = Vec::new();
+    let mut lines = Vec::new();
     for line in &lay.lines {
+        // The line as text: pieces of one run each.
+        let mut pieces: Vec<Piece> = Vec::new();
+        let mut last_run = usize::MAX;
+        let mut last_cluster = usize::MAX;
+        for &gi in &line.glyphs {
+            let gl = &g[gi];
+            if gl.cluster == last_cluster {
+                continue;
+            }
+            last_cluster = gl.cluster;
+            let run = &para.runs[gl.run];
+            if gl.math.is_some() {
+                pieces.push(Piece { text: run.text.clone(), style: run.style.clone(), math: Some(run.math.is_some_and(|m| m.display)) });
+                last_run = usize::MAX;
+                continue;
+            }
+            let t = &sh.text[gl.cluster..gl.cluster_end];
+            match pieces.last_mut() {
+                Some(p) if last_run == gl.run && p.math.is_none() => p.text.push_str(t),
+                _ => pieces.push(Piece { text: t.to_string(), style: run.style.clone(), math: None }),
+            }
+            last_run = gl.run;
+        }
         let dx = line.x
             + match para.align {
                 TextAlign::Left => 0.0,
@@ -938,6 +963,7 @@ pub fn paint_ex(fonts: &Fonts, para: &Para, r: Rect, ex: &[Excl]) -> (Vec<Prim>,
                 TextAlign::Right => line.avail - line.width,
             };
         let mut pen = r.x + dx - line.lead;
+        lines.push(LLine { top: r.y + line.top, height: line.height, baseline: r.y + line.baseline, x: r.x + dx, width: line.width, pieces });
         let mut k = 0;
         while k < line.glyphs.len() {
             let ri = g[line.glyphs[k]].run;
@@ -1031,7 +1057,8 @@ pub fn paint_ex(fonts: &Fonts, para: &Para, r: Rect, ex: &[Excl]) -> (Vec<Prim>,
         }
     }
     deco.extend(runs);
-    (deco, lay)
+    let lp = LPara { align: para.align, wrap: para.wrap, prims: 0, lines };
+    (deco, lay, lp)
 }
 
 #[cfg(test)]

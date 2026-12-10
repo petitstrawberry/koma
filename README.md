@@ -2,7 +2,7 @@
 
 Slide compiler.
 
-Markdown で書いたスライドを PDF・HTML・PNG などに出力します。
+Markdown で書いたスライドを PDF・HTML・PNG・PPTX などに出力します。
 
 [![koma で作ったスライドの例](docs/images/tour.png)](docs/tour.pdf)
 
@@ -78,6 +78,7 @@ theme: default
 ```sh
 koma build talk.md          # talk.md と同じフォルダに talk.pdf, talk.html, talk.layout.json
 koma build talk.md --png    # png/talk-01-0.png, ...
+koma build talk.md --pptx   # talk.pptx（PowerPoint の段落・箇条書き・表・数式で組む。ステップはアニメーション）
 koma check talk.md          # 診断だけを表示
 ```
 
@@ -94,7 +95,7 @@ HTML は発表用のページです（写真などの画像は隣の `<デッキ
 ソースは次の順に変換されます。
 
 ```
-Markdown → Semantic IR (sem.rs) → view tree (view.rs) → Layout IR (lir.rs) → PDF / SVG / HTML / PNG / JSON
+Markdown → Semantic IR (sem.rs) → view tree (view.rs) → Layout IR (lir.rs) → PDF / SVG / HTML / PNG / JSON / PPTX
 ```
 
 | ファイル | 役割 |
@@ -109,7 +110,7 @@ Markdown → Semantic IR (sem.rs) → view tree (view.rs) → Layout IR (lir.rs)
 | `text.rs` | フォント、シェーピング、行分割 |
 | `math/` | 数式の解析と組版 |
 | `layout.rs` | 大きさと位置の決定 |
-| `out_pdf.rs` / `out_svg.rs` / `out_json.rs` | 出力 |
+| `out_pdf.rs` / `out_svg.rs` / `out_json.rs` / `out_pptx.rs` | 出力 |
 | `lint.rs` | 配置結果の検査 |
 
 - 文字のシェーピングと行分割は一度だけ行い、すべての出力が同じグリフ位置を使います。

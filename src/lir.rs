@@ -38,6 +38,44 @@ pub struct LNode {
     /// Plain text carried by this node (for text nodes), kept for outputs that
     /// want real text and for queries.
     pub text: Option<String>,
+    /// A text node's paragraph as text and styles, line by line, for outputs
+    /// that set the text themselves (PPTX). Its drawing is `prims[para.prims..]`.
+    pub para: Option<Arc<LPara>>,
+}
+
+/// A paragraph as the layout broke it: what an output that sets its own text
+/// needs to keep the lines koma chose.
+#[derive(Clone, Debug)]
+pub struct LPara {
+    pub align: crate::text::TextAlign,
+    /// Wraps at all (code does not).
+    pub wrap: bool,
+    /// Where in the node's `prims` the paragraph's own drawing starts: what
+    /// is before it (the box's fill) is the node's.
+    pub prims: usize,
+    pub lines: Vec<LLine>,
+}
+
+#[derive(Clone, Debug)]
+pub struct LLine {
+    /// The line's box, in slide coordinates.
+    pub top: f32,
+    pub height: f32,
+    pub baseline: f32,
+    /// Where its ink starts and how wide it is.
+    pub x: f32,
+    pub width: f32,
+    pub pieces: Vec<Piece>,
+}
+
+/// Text of one style, or one formula.
+#[derive(Clone, Debug)]
+pub struct Piece {
+    /// The text; for a formula, its LaTeX source.
+    pub text: String,
+    pub style: crate::text::Style,
+    /// A formula: displayed (`$$`) or not.
+    pub math: Option<bool>,
 }
 
 impl LNode {

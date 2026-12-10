@@ -17,9 +17,16 @@ plugins = ["dep:wasmtime", "dep:wasmtime-wasi", "dep:tokio"]
 
 [dependencies]
 base64 = "0.23.1"
+# PPTX: the package is a ZIP; these come with krilla already.
+crc32fast = "1.5.6"
+flate2 = "1.1.11"
+image-webp = "0.2.5"
 imagesize = "0.15.0"
 krilla = "0.8.2"
 krilla-svg = "0.8.1"
+png = "0.18.1"
+# PPTX: a PNG of each SVG picture for readers without SVG.
+resvg = { version = "0.47", default-features = false }
 rustybuzz = "0.20.1"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
