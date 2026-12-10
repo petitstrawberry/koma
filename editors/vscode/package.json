@@ -2,7 +2,7 @@
   "name": "koma",
   "displayName": "koma",
   "description": "Highlighting, snippets, completion, hints and diagnostics for koma slide decks, from koma's own language server",
-  "version": "0.4.1",
+  "version": "0.4.2",
   "publisher": "petitstrawberry",
   "license": "MIT OR Apache-2.0",
   "repository": {

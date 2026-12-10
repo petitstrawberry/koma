@@ -118,7 +118,8 @@ pub fn semantic_tokens(text: &str) -> Vec<u32> {
         return data;
     }
     let (mut line, mut line_start, mut last_line, mut last_col, mut last_end) = (0u32, 0usize, 0u32, 0u32, 0usize);
-    for t in lex::tokens(text) {
+    // A ```koma block is the grammar's to colour, as a ```rust block is.
+    for t in lex::deck_tokens(text) {
         // In order and never one inside another, as the protocol asks.
         let Some(kind) = token_type(t.kind).filter(|_| t.start >= last_end) else { continue };
         while let Some(n) = text[line_start..t.start].find('\n') {

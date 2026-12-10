@@ -169,13 +169,45 @@ pub struct Token {
 
 /// The tokens of a deck, in order of their start. A later token may lie
 /// inside an earlier one (code in a heading, attributes in strong text).
+/// The deck in a ```koma block is lexed as a deck, as it is coloured on
+/// the slide.
 pub fn tokens(text: &str) -> Vec<Token> {
+    lex(text, true)
+}
+
+/// The tokens of a deck, a ```koma block in it left as code: for an editor
+/// whose grammar colours that block, as it colours a ```rust block.
+pub fn deck_tokens(text: &str) -> Vec<Token> {
+    lex(text, false)
+}
+
+fn lex(text: &str, koma_blocks: bool) -> Vec<Token> {
     let mut out = Vec::new();
     let mut state = State::Start;
+    // In a ```koma block: its fence, and where the deck in it has got to.
+    let mut koma: Option<(char, usize, State)> = None;
     let mut at = 0;
     for line in text.split_inclusive('\n') {
         let body = line.trim_end_matches(['\n', '\r']);
-        state = lex_line(body, state, &mut Out { at, tokens: &mut out });
+        let out = &mut Out { at, tokens: &mut out };
+        match koma {
+            Some((mark, n, _)) if closes(body, mark, n) => {
+                out.push(0, body.len(), Kind::Code);
+                koma = None;
+                state = State::Body;
+            }
+            Some((mark, n, inner)) => koma = Some((mark, n, lex_line(body, inner, out))),
+            None => {
+                let before = state;
+                state = lex_line(body, state, out);
+                if let (false, State::CodeBlock(mark, n)) = (matches!(before, State::CodeBlock(..)), state) {
+                    let lang = body.trim_start().trim_start_matches(mark).split(|c: char| c.is_whitespace() || c == '{').next();
+                    if koma_blocks && lang == Some("koma") {
+                        koma = Some((mark, n, State::Start));
+                    }
+                }
+            }
+        }
         at += line.len();
     }
     out.retain(|t| t.end > t.start);
@@ -232,10 +264,7 @@ fn lex_line(l: &str, state: State, out: &mut Out) -> State {
         }
         State::CodeBlock(mark, n) => {
             out.push(0, l.len(), Kind::Code);
-            // As the parser: a fence of its own mark, at least as long, alone.
-            let t = l.trim();
-            let closes = fence_open(t).is_some_and(|(c, m)| c == mark && m >= n) && t.trim_start_matches(mark).trim().is_empty();
-            return if closes { State::Body } else { state };
+            return if closes(l, mark, n) { State::Body } else { state };
         }
         State::MathBlock => {
             out.push(0, l.len(), Kind::Math);
@@ -317,6 +346,13 @@ fn lex_line(l: &str, state: State, out: &mut Out) -> State {
         from = lead + 1;
     }
     if inline(l, from, trailing_attrs_open(l), out) { State::Comment } else { State::Body }
+}
+
+/// Whether a line closes a code block opened by `n` of `mark`: as the
+/// parser, a fence of its own mark, at least as long, alone.
+fn closes(l: &str, mark: char, n: usize) -> bool {
+    let t = l.trim();
+    fence_open(t).is_some_and(|(c, m)| c == mark && m >= n) && t.trim_start_matches(mark).trim().is_empty()
 }
 
 /// A slide break, `---`, alone or with a layout and attributes: as the
@@ -517,6 +553,33 @@ mod tests {
 
     fn has(tokens: &[(&str, Kind)], text: &str, kind: Kind) {
         assert!(tokens.iter().any(|(t, k)| *t == text && *k == kind), "no {kind:?} `{text}` in {tokens:?}");
+    }
+
+    /// A ```koma block holds a deck: it is coloured as one, up to the fence
+    /// that closes it. Other code is code.
+    #[test]
+    fn a_koma_block_is_coloured_as_a_deck() {
+        let t = lexed("## 例\n\n```koma {size=0.9}\n::: canvas {h=200}\n:: box {#me x=0} 僕\n:::\n```\n\n```md\n::: canvas\n```\n\n::: callout\n:::\n");
+        has(&t, "```koma {size=0.9}", Code);
+        has(&t, "canvas", Component);
+        has(&t, "h", AttrKey);
+        has(&t, "box", Component);
+        has(&t, "#me", AttrId);
+        has(&t, "```", Code);
+        has(&t, "::: canvas", Code);
+        // After the block, the deck goes on.
+        has(&t, "callout", Component);
+        assert_eq!(t.iter().filter(|(x, k)| *x == "canvas" && *k == Component).count(), 1, "the md block is code: {t:?}");
+    }
+
+    /// For an editor, whose grammar colours a ```koma block, it is code.
+    #[test]
+    fn a_koma_block_may_be_left_as_code() {
+        let text = "## 例\n\n```koma\n::: canvas {h=200}\n:::\n```\n\n::: callout\n:::\n";
+        let t: Vec<(&str, Kind)> = deck_tokens(text).iter().map(|t| (&text[t.start..t.end], t.kind)).collect();
+        assert!(t.contains(&("::: canvas {h=200}", Code)), "{t:?}");
+        assert!(!t.contains(&("canvas", Component)), "{t:?}");
+        assert!(t.contains(&("callout", Component)), "{t:?}");
     }
 
     #[test]
