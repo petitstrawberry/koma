@@ -38,6 +38,7 @@ pub mod source;
 pub mod text;
 pub mod theme;
 pub mod theme_file;
+pub mod ttf;
 pub mod view;
 
 pub use project::Search;
@@ -798,6 +799,11 @@ mod tests {
         // A formula is an equation in its paragraph, koma's drawing for readers without them.
         assert!(s1.contains("<a14:m><m:oMath") && s1.contains("<mc:Fallback>") && s1.contains("<a:custGeom>"), "{s1}");
         assert!(get("ppt/slides/slide2.xml").contains("<a:tbl>"));
+        // The fonts go along, as TrueType wrapped for PowerPoint.
+        let pres = get("ppt/presentation.xml");
+        assert!(pres.contains("<p:embeddedFontLst>") && pres.contains("<p:regular r:id=") && pres.contains("<p:bold r:id="), "{pres}");
+        let font = &parts.iter().find(|(p, _)| p.ends_with(".fntdata")).expect("a font").1;
+        assert_eq!(u32::from_le_bytes(font[8..12].try_into().unwrap()), 0x0002_0001);
         assert!(get("ppt/slides/slide2.xml").contains("p159:morph") && s1.contains("name=\"!!h\""), "{s1}");
         assert!(get("ppt/notesSlides/notesSlide1.xml").contains("話すこと"));
         assert!(get("docProps/core.xml").contains("題 &amp; co"));

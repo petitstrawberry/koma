@@ -9,6 +9,9 @@
 //! without them get koma's drawing. Pictures are pictures (SVG with a PNG
 //! beside it), notes are notes.
 //!
+//! The fonts are embedded, cut down to the characters the deck uses and
+//! turned into TrueType, which is what PowerPoint embeds.
+//!
 //! PowerPoint sets the text again, a little differently. So that nothing
 //! falls apart, koma's line breaks stay in as breaks within the paragraph,
 //! every line has koma's height, and each box has room beyond koma's width
@@ -27,7 +30,7 @@ use crate::lir::*;
 use crate::source::Diags;
 use crate::text::Fonts;
 use crate::view::{ImageData, ImageFormat, Role, Timeline};
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt::Write;
 use std::io::Write as _;
 
@@ -73,7 +76,8 @@ const REL_IMAGE: &str = "http://schemas.openxmlformats.org/officeDocument/2006/r
 pub fn pptx(deck: &LDeck, fonts: &Fonts, diags: &mut Diags) -> Result<Vec<u8>, String> {
     let mut media = Media::default();
     let mut parts: Vec<(String, Vec<u8>)> = Vec::new();
-    let mut used_fonts = BTreeSet::new();
+    // The characters each font sets, by its place in `fonts.list`.
+    let mut used_fonts: BTreeMap<usize, BTreeSet<char>> = BTreeMap::new();
     let mut morphs = 0;
     let mut clicks = 0;
 
@@ -83,6 +87,7 @@ pub fn pptx(deck: &LDeck, fonts: &Fonts, diags: &mut Diags) -> Result<Vec<u8>, S
         morphs += morph as usize;
         let mut w = SlideWriter { fonts, next_id: 2, rels: Vec::new(), media: &mut media, effects: Vec::new(), used_fonts: &mut used_fonts };
         let tree = w.slide(&s.root);
+        w.uses(crate::text::FontId::Sans, &s.notes);
         clicks += w.effects.iter().filter(|e| e.step > 0).map(|e| e.step).collect::<BTreeSet<_>>().len();
         let timing = timing(&w.effects);
         let mut rels = String::new();
@@ -107,12 +112,13 @@ pub fn pptx(deck: &LDeck, fonts: &Fonts, diags: &mut Diags) -> Result<Vec<u8>, S
     }
 
     let count = deck.slides.len();
+    let (font_parts, font_list, font_rels, font_note) = embed_fonts(fonts, &used_fonts);
     let (cx, cy) = (emu(deck.size.w), emu(deck.size.h));
     let sans = fonts.list.first().map(|f| f.name.clone()).unwrap_or_else(|| "Noto Sans JP".into());
     let theme = theme(&sans);
 
     // The package, its parts in the order readers expect.
-    let mut ct = String::from("<Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/><Default Extension=\"xml\" ContentType=\"application/xml\"/><Default Extension=\"png\" ContentType=\"image/png\"/><Default Extension=\"jpeg\" ContentType=\"image/jpeg\"/><Default Extension=\"gif\" ContentType=\"image/gif\"/><Default Extension=\"svg\" ContentType=\"image/svg+xml\"/>");
+    let mut ct = String::from("<Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/><Default Extension=\"xml\" ContentType=\"application/xml\"/><Default Extension=\"png\" ContentType=\"image/png\"/><Default Extension=\"jpeg\" ContentType=\"image/jpeg\"/><Default Extension=\"gif\" ContentType=\"image/gif\"/><Default Extension=\"svg\" ContentType=\"image/svg+xml\"/><Default Extension=\"fntdata\" ContentType=\"application/x-fontdata\"/>");
     let mut over = |part: &str, t: &str| write!(ct, "<Override PartName=\"/{part}\" ContentType=\"application/vnd.openxmlformats-{t}\"/>").unwrap();
     over("ppt/presentation.xml", "officedocument.presentationml.presentation.main+xml");
     over("ppt/presProps.xml", "officedocument.presentationml.presProps+xml");
@@ -140,6 +146,7 @@ pub fn pptx(deck: &LDeck, fonts: &Fonts, diags: &mut Diags) -> Result<Vec<u8>, S
         ("docProps/app.xml".into(), format!("{XML}<Properties xmlns=\"http://schemas.openxmlformats.org/officeDocument/2006/extended-properties\"><Application>koma</Application><Slides>{count}</Slides><Notes>{count}</Notes></Properties>").into_bytes()),
     ];
     let mut prels = String::from("<Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideMaster\" Target=\"slideMasters/slideMaster1.xml\"/><Relationship Id=\"rId2\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/notesMaster\" Target=\"notesMasters/notesMaster1.xml\"/><Relationship Id=\"rId3\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/theme\" Target=\"theme/theme1.xml\"/><Relationship Id=\"rId4\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/presProps\" Target=\"presProps.xml\"/><Relationship Id=\"rId5\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/viewProps\" Target=\"viewProps.xml\"/><Relationship Id=\"rId6\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/tableStyles\" Target=\"tableStyles.xml\"/>");
+    prels.push_str(&font_rels);
     let mut ids = String::new();
     for n in 1..=count {
         write!(prels, "<Relationship Id=\"rId{}\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide\" Target=\"slides/slide{n}.xml\"/>", n + 10).unwrap();
@@ -147,7 +154,7 @@ pub fn pptx(deck: &LDeck, fonts: &Fonts, diags: &mut Diags) -> Result<Vec<u8>, S
     }
     files.push((
         "ppt/presentation.xml".into(),
-        format!("{XML}<p:presentation {NS} saveSubsetFonts=\"1\"><p:sldMasterIdLst><p:sldMasterId id=\"2147483648\" r:id=\"rId1\"/></p:sldMasterIdLst><p:notesMasterIdLst><p:notesMasterId r:id=\"rId2\"/></p:notesMasterIdLst><p:sldIdLst>{ids}</p:sldIdLst><p:sldSz cx=\"{cx}\" cy=\"{cy}\"/><p:notesSz cx=\"6858000\" cy=\"9144000\"/></p:presentation>").into_bytes(),
+        format!("{XML}<p:presentation {NS} saveSubsetFonts=\"1\"{}><p:sldMasterIdLst><p:sldMasterId id=\"2147483648\" r:id=\"rId1\"/></p:sldMasterIdLst><p:notesMasterIdLst><p:notesMasterId r:id=\"rId2\"/></p:notesMasterIdLst><p:sldIdLst>{ids}</p:sldIdLst><p:sldSz cx=\"{cx}\" cy=\"{cy}\"/><p:notesSz cx=\"6858000\" cy=\"9144000\"/>{font_list}</p:presentation>", if font_list.is_empty() { "" } else { " embedTrueTypeFonts=\"1\"" }).into_bytes(),
     ));
     files.push(("ppt/_rels/presentation.xml.rels".into(), rels_doc(&prels).into_bytes()));
     files.push(("ppt/presProps.xml".into(), format!("{XML}<p:presentationPr {NS}/>").into_bytes()));
@@ -165,13 +172,16 @@ pub fn pptx(deck: &LDeck, fonts: &Fonts, diags: &mut Diags) -> Result<Vec<u8>, S
     files.push(("ppt/theme/theme1.xml".into(), theme.clone().into_bytes()));
     files.push(("ppt/theme/theme2.xml".into(), theme.into_bytes()));
     files.extend(parts);
+    files.extend(font_parts);
     for (name, bytes) in media.files {
         files.push((format!("ppt/media/{name}"), bytes));
     }
 
-    let families: Vec<String> = used_fonts.into_iter().collect();
-    if !families.is_empty() {
-        diags.note(None, format!("pptx: text is set in {}; PowerPoint uses these where they are installed, and draws the lines again itself", families.join(", "))).hint("install the same fonts on the machine that shows the deck");
+    if let Some((note, hint)) = font_note {
+        let d = diags.note(None, note);
+        if let Some(h) = hint {
+            d.hint(h);
+        }
     }
     if clicks > 0 {
         diags.note(None, format!("pptx: {clicks} build step(s) became click animations"));
@@ -503,7 +513,7 @@ struct SlideWriter<'a> {
     rels: Vec<(String, String)>,
     media: &'a mut Media,
     effects: Vec<Effect>,
-    used_fonts: &'a mut BTreeSet<String>,
+    used_fonts: &'a mut BTreeMap<usize, BTreeSet<char>>,
 }
 
 impl SlideWriter<'_> {
@@ -654,7 +664,7 @@ impl SlideWriter<'_> {
         let mut body = String::new();
         for run in &runs {
             let fe = &self.fonts.list[run.font];
-            self.used_fonts.insert(fe.name.clone());
+            self.used_fonts.entry(run.font).or_default().extend(run.text.chars().filter(|c| !c.is_control()));
             let bold = if fe.face.weight().to_number() >= 600 { " b=\"1\"" } else { "" };
             let face = esc(&fe.name);
             write!(
@@ -1069,9 +1079,19 @@ impl SlideWriter<'_> {
         s
     }
 
+    /// Note the characters of `text` set in `font`, each under the font
+    /// that has it, as koma falls back.
+    fn uses(&mut self, font: crate::text::FontId, text: &str) {
+        for c in text.chars().filter(|c| !c.is_control()) {
+            let chain = crate::text::fallbacks(font);
+            let f = chain.iter().copied().find(|&f| self.fonts.get(f).face.glyph_index(c).is_some()).unwrap_or(font);
+            self.used_fonts.entry(f as usize).or_default().insert(c);
+        }
+    }
+
     fn rpr(&mut self, st: &crate::text::Style) -> String {
+        use crate::text::FontId;
         let fe = self.fonts.get(st.font);
-        self.used_fonts.insert(fe.name.clone());
         let mut a = format!(" sz=\"{}\"", sz(st.size));
         if fe.face.weight().to_number() >= 600 {
             a.push_str(" b=\"1\"");
@@ -1087,13 +1107,20 @@ impl SlideWriter<'_> {
         }
         let hl = st.bg.map(|c| format!("<a:highlight><a:srgbClr val=\"{}\"/></a:highlight>", hex(c))).unwrap_or_default();
         let face = esc(&fe.name);
-        format!("<a:rPr lang=\"ja-JP\" altLang=\"en-US\"{a} dirty=\"0\">{}{hl}<a:latin typeface=\"{face}\"/><a:ea typeface=\"{face}\"/><a:cs typeface=\"{face}\"/></a:rPr>", solid(st.color))
+        // Japanese in code is set in the text face, as koma sets it.
+        let ea = match st.font {
+            FontId::Mono => esc(&self.fonts.get(FontId::Sans).name),
+            FontId::MonoBold => esc(&self.fonts.get(FontId::SansBold).name),
+            _ => face.clone(),
+        };
+        format!("<a:rPr lang=\"ja-JP\" altLang=\"en-US\"{a} dirty=\"0\">{}{hl}<a:latin typeface=\"{face}\"/><a:ea typeface=\"{ea}\"/><a:cs typeface=\"{face}\"/></a:rPr>", solid(st.color))
     }
 
     fn run(&mut self, text: &str, st: &crate::text::Style) -> String {
         if text.is_empty() {
             return String::new();
         }
+        self.uses(st.font, text);
         format!("<a:r>{}<a:t>{}</a:t></a:r>", self.rpr(st), esc(text))
     }
 
@@ -1226,6 +1253,7 @@ impl SlideWriter<'_> {
             let top = lp.lines[0].top;
             let before = (top - prev_bottom).max(0.0);
             prev_bottom = lp.lines.last().map_or(top, |l| l.top + l.height);
+            self.uses(mp.style.font, mp.text.trim());
             let fe = self.fonts.get(mp.style.font);
             let mark = mp.text.trim();
             let num = mark.strip_suffix(['.', ')']).and_then(|d| d.parse::<u32>().ok());
@@ -1511,4 +1539,71 @@ fn collect_items<'a>(list: &'a LNode, depth: usize, inherited: &Timeline, out: &
         }
     }
     true
+}
+
+/// The fonts the text uses, cut down to its characters and embedded: the
+/// parts, `<p:embeddedFontLst>`, their relationships from the presentation,
+/// and what to tell about it.
+#[allow(clippy::type_complexity)]
+fn embed_fonts(fonts: &Fonts, used: &BTreeMap<usize, BTreeSet<char>>) -> (Vec<(String, Vec<u8>)>, String, String, Option<(String, Option<String>)>) {
+    // One font file per face, however many roles share it.
+    let mut faces: Vec<(String, bool, &crate::text::FontEntry, BTreeSet<char>)> = Vec::new();
+    for (&i, chars) in used {
+        let fe = &fonts.list[i];
+        let bold = fe.face.weight().to_number() >= 600;
+        match faces.iter_mut().find(|f| std::ptr::eq(f.2.data, fe.data) && f.2.index == fe.index) {
+            Some(f) => f.3.extend(chars),
+            None => faces.push((fe.name.clone(), bold, fe, chars.clone())),
+        }
+    }
+    let mut parts = Vec::new();
+    let mut rels = String::new();
+    // Family → (regular, bold) relationship ids.
+    let mut families: Vec<(String, Option<String>, Option<String>)> = Vec::new();
+    let mut refused = Vec::new();
+    let mut bytes = 0;
+    for (k, (family, bold, fe, chars)) in faces.iter().enumerate() {
+        let chars: Vec<char> = chars.iter().copied().collect();
+        let Some(eot) = crate::ttf::subset(fe.data, fe.index, &chars, family).and_then(|t| crate::ttf::eot(&t, family, *bold)) else {
+            refused.push(family.clone());
+            continue;
+        };
+        let rid = format!("rIdF{}", k + 1);
+        write!(rels, "<Relationship Id=\"{rid}\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/font\" Target=\"fonts/font{}.fntdata\"/>", k + 1).unwrap();
+        bytes += eot.len();
+        parts.push((format!("ppt/fonts/font{}.fntdata", k + 1), eot));
+        let i = match families.iter().position(|f| f.0 == *family) {
+            Some(i) => i,
+            None => {
+                families.push((family.clone(), None, None));
+                families.len() - 1
+            }
+        };
+        let slot = if *bold { &mut families[i].2 } else { &mut families[i].1 };
+        slot.get_or_insert(rid);
+    }
+    let mut list = String::new();
+    for (family, regular, bold) in &families {
+        write!(list, "<p:embeddedFont><p:font typeface=\"{}\"/>", esc(family)).unwrap();
+        if let Some(r) = regular {
+            write!(list, "<p:regular r:id=\"{r}\"/>").unwrap();
+        }
+        if let Some(b) = bold {
+            write!(list, "<p:bold r:id=\"{b}\"/>").unwrap();
+        }
+        list.push_str("</p:embeddedFont>");
+    }
+    if !list.is_empty() {
+        list = format!("<p:embeddedFontLst>{list}</p:embeddedFontLst>");
+    }
+    let names: Vec<&str> = families.iter().map(|f| f.0.as_str()).collect();
+    let note = match (names.is_empty(), refused.is_empty()) {
+        (true, true) => None,
+        (_, true) => Some((format!("pptx: embedded {} ({} KB), only the characters the deck uses", names.join(", "), bytes.div_ceil(1024)), None)),
+        _ => Some((
+            format!("pptx: {} may not be embedded; PowerPoint uses it where it is installed", refused.join(", ")),
+            Some("install the same font on the machine that shows the deck".to_string()),
+        )),
+    };
+    (parts, list, rels, note)
 }

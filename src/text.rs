@@ -447,7 +447,7 @@ struct Shaped {
 
 /// Fonts to try, in order, for characters the given font has no glyph for.
 /// Code falls back to the text face of the same weight; the text faces are last.
-fn fallbacks(id: FontId) -> &'static [FontId] {
+pub fn fallbacks(id: FontId) -> &'static [FontId] {
     match id {
         FontId::Sans => &[FontId::Sans],
         FontId::SansBold => &[FontId::SansBold, FontId::Sans],
