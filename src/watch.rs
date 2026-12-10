@@ -169,6 +169,9 @@ fn mime(p: &str) -> &'static str {
         "json" => "application/json",
         "svg" => "image/svg+xml",
         "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
         "pdf" => "application/pdf",
         _ => "application/octet-stream",
     }

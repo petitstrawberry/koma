@@ -24,7 +24,7 @@
 ## コマンド
 
 ```
-koma build <deck.md> [-o DIR] [--pdf] [--html] [--svg] [--png] [--json] [--handout] [--force] [--strict]
+koma build <deck.md> [-o DIR] [--pdf] [--html] [--svg] [--png] [--json] [--handout] [--force] [--strict] [--embed]
 koma check <deck.md>
 koma watch <deck.md> [-o DIR] [--pdf] [--html] [--port N]
 koma new <deck.md> [--theme NAME]
@@ -50,6 +50,7 @@ koma complete <deck.md> --at LINE:COLUMN
 | `--handout` | PDF・SVG・PNG を 1 スライド 1 ページ（最後のステップの状態）にする |
 | `--force` | エラーがあっても書き出す |
 | `--strict` | 警告をエラーとして扱う。公開前の検査など、警告も残したくない場合に使う |
+| `--embed` | HTML の画像をすべて HTML の中に入れ、外部ファイルを読まない 1 ファイルにする。付けなければ、写真などのラスター画像は HTML の隣の `<デッキ名>.assets/` に置く |
 | `--port N` | `watch --html` のポート。既定は 8000（使用中なら次の空きポート） |
 
 `watch` が監視するのは、デッキ、デッキが読み込んだ画像、テーマファイル、`koma.toml`、フォントのディレクトリ（デッキの隣の `fonts/` と `koma.toml` の `[paths] fonts`）、使ったプラグインとそれに渡したデータファイルです。PDF は保存のたびに上書きされるので、ファイルの変更を検知して読み直すビューワー（Skim、Zathura、Okular、Evince、VS Code など）で開いておくと表示が追従します。`--html` では、ブラウザで開いた HTML がビルドの成功のたびに今のスライドとステップのまま再読み込みされ、エラーがあるときは診断が画面の下に表示されます。
@@ -743,7 +744,7 @@ LaTeX の数式モードの記法です。文中は `$...$`、独立した行は
 | 形式 | 内容 |
 |:--|:--|
 | PDF | タグ付き PDF。文字は選択・検索できる。ステップはページに展開。数式ブロックは `Formula` タグに LaTeX のソースを代替テキストとして付ける |
-| HTML | 1 ファイルで完結するプレゼンテーション。文字はグリフの輪郭で描くため、どの環境でも同じ見た目になる |
+| HTML | プレゼンテーション。文字はグリフの輪郭で描くため、どの環境でも同じ見た目になる。PNG・JPEG・GIF・WebP の画像は隣の `<デッキ名>.assets/` に中身から決まる名前で置く（同じ画像は 1 つ）。SVG の画像とプラグインの絵は HTML の中に入る。`--embed` を付けると画像もすべて中に入れた 1 ファイルになる。写真の多いデッキでは HTML が大きくなり、X などのリンクのプレビューが作られないことがある（X は 2MB まで） |
 | SVG | ステップごとに 1 ファイル |
 | PNG | SVG を `rsvg-convert` でラスタ化したもの |
 | JSON | 配置結果（各要素の矩形、役割、ソース位置、使ったフォント） |

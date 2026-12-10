@@ -218,6 +218,61 @@ pub fn html(deck: &LDeck, fonts: &Fonts) -> String {
     html
 }
 
+/// The HTML with its photos and other raster images as files beside it, in
+/// the folder `dir`, as a web page has them: a big picture no longer makes
+/// the page big. Each file is named by its content, once however often it is
+/// used, so the same deck gives the same files. SVG pictures stay inside,
+/// drawn from their resolved trees. The files: their paths under the HTML's
+/// folder, and their bytes.
+pub fn link_images(html: &str, dir: &str) -> (String, Vec<(String, Vec<u8>)>) {
+    const AT: &str = "href=\"data:image/";
+    let mut out = String::with_capacity(html.len().min(1 << 20));
+    let mut files: Vec<(String, Vec<u8>)> = Vec::new();
+    let mut rest = html;
+    while let Some(i) = rest.find(AT) {
+        let after = &rest[i + AT.len()..];
+        let found = ["png", "jpeg", "gif", "webp"].into_iter().find_map(|ext| {
+            let data = after.strip_prefix(ext)?.strip_prefix(";base64,")?;
+            let end = data.find('"')?;
+            let bytes = base64::engine::general_purpose::STANDARD.decode(&data[..end]).ok()?;
+            Some((ext, bytes, after.len() - data.len() + end + 1))
+        });
+        let Some((ext, bytes, used)) = found else {
+            out.push_str(&rest[..i + AT.len()]);
+            rest = after;
+            continue;
+        };
+        let name = format!("{dir}/{:016x}.{}", fnv1a(&bytes), if ext == "jpeg" { "jpg" } else { ext });
+        out.push_str(&rest[..i]);
+        write!(out, "href=\"{}\"", esc(&url_path(&name))).unwrap();
+        if !files.iter().any(|(n, _)| *n == name) {
+            files.push((name, bytes));
+        }
+        rest = &after[used..];
+    }
+    out.push_str(rest);
+    (out, files)
+}
+
+/// FNV-1a: the same name for the same bytes, on every machine and with every
+/// compiler.
+fn fnv1a(bytes: &[u8]) -> u64 {
+    bytes.iter().fold(0xcbf2_9ce4_8422_2325, |h, &b| (h ^ b as u64).wrapping_mul(0x0100_0000_01b3))
+}
+
+/// A relative path as a URL path: what is not plainly safe, percent-encoded.
+fn url_path(p: &str) -> String {
+    let mut s = String::new();
+    for b in p.bytes() {
+        if b.is_ascii_alphanumeric() || b"-._~/".contains(&b) {
+            s.push(b as char);
+        } else {
+            write!(s, "%{b:02X}").unwrap();
+        }
+    }
+    s
+}
+
 const PLAYER_HTML: &str = r##"<!doctype html>
 <html lang="ja"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -297,3 +352,30 @@ slides[0].classList.add('on');
 if(m){const i=Math.min(slides.length-1,Math.max(0,+m[1]-1));cur=i;slides[0].classList.remove('on');slides[i].classList.add('on');show(i,Math.min(+(m[2]||0),+slides[i].dataset.steps),false);} else show(0,0,false);
 </script></body></html>
 "##;
+
+#[cfg(test)]
+mod link_tests {
+    use super::*;
+
+    /// Rasters go out, once each, named by their content; SVG stays in.
+    #[test]
+    fn rasters_become_files_beside_the_page() {
+        let b64 = |b: &[u8]| base64::engine::general_purpose::STANDARD.encode(b);
+        let png = b64(b"\x89PNG fake");
+        let jpg = b64(b"\xff\xd8 fake");
+        let svg = b64(b"<svg/>");
+        let html = format!(
+            "<image href=\"data:image/png;base64,{png}\"/><image href=\"data:image/jpeg;base64,{jpg}\"/><image href=\"data:image/png;base64,{png}\"/><image href=\"data:image/svg+xml;base64,{svg}\"/>"
+        );
+        let (page, files) = link_images(&html, "deck 1.assets");
+        assert_eq!(files.len(), 2, "{files:?}");
+        assert_eq!(files[0].1, b"\x89PNG fake");
+        assert!(files[0].0.starts_with("deck 1.assets/") && files[0].0.ends_with(".png"));
+        assert!(files[1].0.ends_with(".jpg"));
+        assert!(!page.contains("image/png") && !page.contains("image/jpeg"), "{page}");
+        assert!(page.contains("data:image/svg+xml;base64,"), "{page}");
+        assert_eq!(page.matches("href=\"deck%201.assets/").count(), 3, "{page}");
+        // The same bytes, the same name.
+        assert_eq!(link_images(&html, "deck 1.assets").1[0].0, files[0].0);
+    }
+}
