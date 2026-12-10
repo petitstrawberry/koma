@@ -1,19 +1,26 @@
 //! PowerPoint backend: a deck to open, present and keep editing in PowerPoint
-//! (or Keynote, LibreOffice, Google Slides).
+//! (or Keynote, LibreOffice, Google Slides), built from PowerPoint's own
+//! elements and looking as close to koma's as they allow.
 //!
-//! Each line of text becomes a text box of its own at the place the layout
-//! engine gave it, in the fonts koma used, so the words stay words: they can
-//! be corrected, searched and read aloud. PowerPoint shapes the text again,
-//! so a line may come out a little longer or shorter than in the PDF; nothing
-//! wraps or moves because of it. Formulas are drawn as outlines, which
-//! PowerPoint cannot set. Rectangles, ellipses, lines and polygons become
-//! PowerPoint shapes; pictures become pictures (SVG with a PNG beside it for
-//! older readers); speaker notes become the slide's notes.
+//! A paragraph is one text box, a list one text box of bulleted or numbered
+//! paragraphs, a table a PowerPoint table, a code block a filled text box, a
+//! box of a diagram a shape with its label inside, an arrow a line with its
+//! heads. Formulas are PowerPoint equations inside their paragraphs; readers
+//! without them get koma's drawing. Pictures are pictures (SVG with a PNG
+//! beside it), notes are notes.
+//!
+//! PowerPoint sets the text again, a little differently. So that nothing
+//! falls apart, koma's line breaks stay in as breaks within the paragraph,
+//! every line has koma's height, and each box has room beyond koma's width
+//! for a line PowerPoint sets wider: no line wraps where koma did not, and
+//! nothing below moves. What has no element of its own (a callout's box,
+//! a plugin's drawing) is drawn with shapes, its text in boxes a line each.
 //!
 //! Steps become click animations: what appears at a step appears on that
-//! click, what fades (code lines a highlight leaves) takes that transparency.
-//! Elements with the same id on consecutive slides are named `!!id` and the
-//! later slide gets the Morph transition, which moves them as the HTML does.
+//! click (a list item as its paragraph), what fades (code lines a highlight
+//! leaves) takes that transparency. Elements with the same id on consecutive
+//! slides are named `!!id` and the later slide gets the Morph transition,
+//! which moves them as the HTML does.
 
 use crate::base::{Color, Rect};
 use crate::lir::*;
@@ -255,6 +262,8 @@ fn subtree_animated(n: &LNode) -> bool {
 struct Effect {
     step: u32,
     spid: u32,
+    /// One paragraph of the shape's text, from 0.
+    para: Option<u32>,
     kind: Kind,
 }
 
@@ -265,9 +274,13 @@ enum Kind {
 }
 
 fn effects_for(spid: u32, t: &Timeline, out: &mut Vec<Effect>) {
+    effects_on(spid, None, t, out)
+}
+
+fn effects_on(spid: u32, para: Option<u32>, t: &Timeline, out: &mut Vec<Effect>) {
     let start = t.at(0);
     if start > 0.0 && start < 0.999 {
-        out.push(Effect { step: 0, spid, kind: Kind::Opacity(start) });
+        out.push(Effect { step: 0, spid, para, kind: Kind::Opacity(start) });
     }
     let mut prev = start;
     for &(s, v) in &t.0 {
@@ -281,7 +294,7 @@ fn effects_for(spid: u32, t: &Timeline, out: &mut Vec<Effect>) {
         } else {
             Kind::Opacity(v)
         };
-        out.push(Effect { step: s, spid, kind });
+        out.push(Effect { step: s, spid, para, kind });
         prev = v;
     }
 }
@@ -311,21 +324,25 @@ fn timing(effects: &[Effect]) -> String {
                 (false, 0) => "clickEffect",
                 _ => "withEffect",
             };
+            let tgt = match e.para {
+                Some(k) => format!("<p:spTgt spid=\"{}\"><p:txEl><p:pRg st=\"{k}\" end=\"{k}\"/></p:txEl></p:spTgt>", e.spid),
+                None => format!("<p:spTgt spid=\"{}\"/>", e.spid),
+            };
             let (preset, class, sets) = match e.kind {
                 Kind::Appear(v) => {
-                    let mut s = set(next(), e.spid, "style.visibility", "visible", "1");
+                    let mut s = set(next(), &tgt, "style.visibility", "visible", "1");
                     if v < 0.999 {
-                        s.push_str(&set(next(), e.spid, "style.opacity", &format!("{v:.2}"), "indefinite"));
+                        s.push_str(&set(next(), &tgt, "style.opacity", &format!("{v:.2}"), "indefinite"));
                     }
                     (1, "entr", s)
                 }
-                Kind::Hide => (1, "exit", set(next(), e.spid, "style.visibility", "hidden", "1")),
-                Kind::Opacity(v) => (9, "emph", set(next(), e.spid, "style.opacity", &format!("{v:.2}"), "indefinite")),
+                Kind::Hide => (1, "exit", set(next(), &tgt, "style.visibility", "hidden", "1")),
+                Kind::Opacity(v) => (9, "emph", set(next(), &tgt, "style.opacity", &format!("{v:.2}"), "indefinite")),
             };
             let eid = next();
             write!(
                 body,
-                "<p:par><p:cTn id=\"{eid}\" presetID=\"{preset}\" presetClass=\"{class}\" presetSubtype=\"0\" fill=\"hold\" nodeType=\"{node}\"><p:stCondLst><p:cond delay=\"0\"/></p:stCondLst><p:childTnLst>{sets}</p:childTnLst></p:cTn></p:par>"
+                "<p:par><p:cTn id=\"{eid}\" presetID=\"{preset}\" presetClass=\"{class}\" presetSubtype=\"0\" fill=\"hold\" grpId=\"0\" nodeType=\"{node}\"><p:stCondLst><p:cond delay=\"0\"/></p:stCondLst><p:childTnLst>{sets}</p:childTnLst></p:cTn></p:par>"
             )
             .unwrap();
         }
@@ -337,13 +354,24 @@ fn timing(effects: &[Effect]) -> String {
         .unwrap();
     }
     format!(
-        "<p:timing><p:tnLst><p:par><p:cTn id=\"1\" dur=\"indefinite\" restart=\"never\" nodeType=\"tmRoot\"><p:childTnLst><p:seq concurrent=\"1\" nextAc=\"seek\"><p:cTn id=\"2\" dur=\"indefinite\" nodeType=\"mainSeq\"><p:childTnLst>{groups}</p:childTnLst></p:cTn><p:prevCondLst><p:cond evt=\"onPrev\" delay=\"0\"><p:tgtEl><p:sldTgt/></p:tgtEl></p:cond></p:prevCondLst><p:nextCondLst><p:cond evt=\"onNext\" delay=\"0\"><p:tgtEl><p:sldTgt/></p:tgtEl></p:cond></p:nextCondLst></p:seq></p:childTnLst></p:cTn></p:par></p:tnLst></p:timing>"
+        "<p:timing><p:tnLst><p:par><p:cTn id=\"1\" dur=\"indefinite\" restart=\"never\" nodeType=\"tmRoot\"><p:childTnLst><p:seq concurrent=\"1\" nextAc=\"seek\"><p:cTn id=\"2\" dur=\"indefinite\" nodeType=\"mainSeq\"><p:childTnLst>{groups}</p:childTnLst></p:cTn><p:prevCondLst><p:cond evt=\"onPrev\" delay=\"0\"><p:tgtEl><p:sldTgt/></p:tgtEl></p:cond></p:prevCondLst><p:nextCondLst><p:cond evt=\"onNext\" delay=\"0\"><p:tgtEl><p:sldTgt/></p:tgtEl></p:cond></p:nextCondLst></p:seq></p:childTnLst></p:cTn></p:par></p:tnLst>{}</p:timing>",
+        builds(effects)
     )
 }
 
-fn set(id: u32, spid: u32, attr: &str, val: &str, dur: &str) -> String {
+/// Text built a paragraph at a time is declared as such.
+fn builds(effects: &[Effect]) -> String {
+    let paras: BTreeSet<u32> = effects.iter().filter(|e| e.para.is_some()).map(|e| e.spid).collect();
+    if paras.is_empty() {
+        return String::new();
+    }
+    let list: String = paras.iter().map(|id| format!("<p:bldP spid=\"{id}\" grpId=\"0\" build=\"p\"/>")).collect();
+    format!("<p:bldLst>{list}</p:bldLst>")
+}
+
+fn set(id: u32, tgt: &str, attr: &str, val: &str, dur: &str) -> String {
     format!(
-        "<p:set><p:cBhvr><p:cTn id=\"{id}\" dur=\"{dur}\" fill=\"hold\"><p:stCondLst><p:cond delay=\"0\"/></p:stCondLst></p:cTn><p:tgtEl><p:spTgt spid=\"{spid}\"/></p:tgtEl><p:attrNameLst><p:attrName>{attr}</p:attrName></p:attrNameLst></p:cBhvr><p:to><p:strVal val=\"{val}\"/></p:to></p:set>"
+        "<p:set><p:cBhvr><p:cTn id=\"{id}\" dur=\"{dur}\" fill=\"hold\"><p:stCondLst><p:cond delay=\"0\"/></p:stCondLst></p:cTn><p:tgtEl>{tgt}</p:tgtEl><p:attrNameLst><p:attrName>{attr}</p:attrName></p:attrNameLst></p:cBhvr><p:to><p:strVal val=\"{val}\"/></p:to></p:set>"
     )
 }
 
@@ -517,6 +545,9 @@ impl SlideWriter<'_> {
         };
         let whole = !subtree_animated(n);
         if eff.0.iter().all(|&(_, v)| v <= 0.001) {
+            return;
+        }
+        if self.native(n, &eff, out, bounds, alt) {
             return;
         }
         let group = (whole && (animated(&eff) || n.key.is_some())) || (!whole && animated(&eff) && !n.prims.is_empty());
@@ -942,4 +973,542 @@ fn zip(files: &[(String, Vec<u8>)]) -> std::io::Result<Vec<u8>> {
     out.extend(start.to_le_bytes());
     out.extend(0u16.to_le_bytes());
     Ok(out)
+}
+
+// ------------------------------------------------------------ native shapes
+
+/// Room a paragraph's box gets beyond the width koma set it in: PowerPoint
+/// sets the text again, a little wider at times (it does not tighten
+/// Japanese punctuation as koma does), and a line it cannot fit would wrap
+/// and push the next ones down.
+fn slack(w: f32, size: f32) -> f32 {
+    (w * 0.12).max(size * 2.0)
+}
+
+/// Hundredths of a point, from px.
+fn pts(px: f32) -> i64 {
+    (px * 75.0).round() as i64
+}
+
+fn algn(a: crate::text::TextAlign) -> &'static str {
+    match a {
+        crate::text::TextAlign::Left => "l",
+        crate::text::TextAlign::Center => "ctr",
+        crate::text::TextAlign::Right => "r",
+    }
+}
+
+fn main_size(lp: &LPara) -> f32 {
+    lp.lines.iter().flat_map(|l| &l.pieces).map(|p| p.style.size).fold(0.0, f32::max)
+}
+
+fn has_math(lp: &LPara) -> bool {
+    lp.lines.iter().flat_map(|l| &l.pieces).any(|p| p.math.is_some())
+}
+
+/// Where in an exactly spaced line of height `h` PowerPoint puts the
+/// baseline, from the line's top.
+fn ppt_baseline(h: f32) -> f32 {
+    h * 0.8
+}
+
+const MC: &str = "http://schemas.openxmlformats.org/markup-compatibility/2006";
+const A14: &str = "http://schemas.microsoft.com/office/drawing/2010/main";
+
+impl SlideWriter<'_> {
+    /// Draw `n` as a PowerPoint element of its own kind, if it has one and
+    /// nothing about it stands in the way: a text box, a list with bullets,
+    /// a code block, a table, a box in a diagram, an arrow.
+    fn native(&mut self, n: &LNode, eff: &Timeline, out: &mut String, bounds: &mut Bounds, alt: Option<&str>) -> bool {
+        let quiet = !subtree_animated(n);
+        let done = match n.role {
+            Role::List => self.list(n, eff, out, bounds),
+            Role::Code if quiet => self.code(n, out, bounds),
+            Role::Table if quiet => self.table(n, out, bounds),
+            Role::DiagramNode if quiet => self.diagram_node(n, out, bounds),
+            Role::Connector if quiet => self.connector(n, out, bounds),
+            _ if quiet && n.children.is_empty() && n.para.is_some() => self.text_node(n, out, bounds, alt),
+            _ => None,
+        };
+        let Some(id) = done else { return false };
+        if n.role != Role::List {
+            effects_for(id, eff, &mut self.effects);
+        }
+        true
+    }
+
+    fn name(&self, n: &LNode, id: u32) -> String {
+        match &n.key {
+            Some(k) => format!("!!{k}"),
+            None => format!("{} {id}", n.role.name()),
+        }
+    }
+
+    /// The runs of one paragraph: koma's lines, with a soft break between
+    /// them so PowerPoint keeps them.
+    fn runs(&mut self, lp: &LPara) -> String {
+        let mut s = String::new();
+        for (i, line) in lp.lines.iter().enumerate() {
+            if i > 0 {
+                let size = line.pieces.first().map_or(16.0, |p| p.style.size);
+                write!(s, "<a:br><a:rPr lang=\"ja-JP\" sz=\"{}\"/></a:br>", sz(size)).unwrap();
+            }
+            for p in &line.pieces {
+                match p.math {
+                    Some(display) => match crate::out_omml::omml(&p.text, p.style.size, p.style.color, display) {
+                        Some(m) => write!(s, "<a14:m>{m}</a14:m>").unwrap(),
+                        None => s.push_str(&self.run(&p.text, &p.style)),
+                    },
+                    None => {
+                        let t: String = p.text.chars().filter(|c| !c.is_control() || *c == '\t').collect();
+                        s.push_str(&self.run(&t, &p.style));
+                    }
+                }
+            }
+        }
+        s
+    }
+
+    fn rpr(&mut self, st: &crate::text::Style) -> String {
+        let fe = self.fonts.get(st.font);
+        self.used_fonts.insert(fe.name.clone());
+        let mut a = format!(" sz=\"{}\"", sz(st.size));
+        if fe.face.weight().to_number() >= 600 {
+            a.push_str(" b=\"1\"");
+        }
+        if st.underline {
+            a.push_str(" u=\"sng\"");
+        }
+        if st.strike {
+            a.push_str(" strike=\"sngStrike\"");
+        }
+        if st.rise.abs() > 0.01 {
+            write!(a, " baseline=\"{}\"", ((st.rise / st.size) * 100000.0).round() as i64).unwrap();
+        }
+        let hl = st.bg.map(|c| format!("<a:highlight><a:srgbClr val=\"{}\"/></a:highlight>", hex(c))).unwrap_or_default();
+        let face = esc(&fe.name);
+        format!("<a:rPr lang=\"ja-JP\" altLang=\"en-US\"{a} dirty=\"0\">{}{hl}<a:latin typeface=\"{face}\"/><a:ea typeface=\"{face}\"/><a:cs typeface=\"{face}\"/></a:rPr>", solid(st.color))
+    }
+
+    fn run(&mut self, text: &str, st: &crate::text::Style) -> String {
+        if text.is_empty() {
+            return String::new();
+        }
+        format!("<a:r>{}<a:t>{}</a:t></a:r>", self.rpr(st), esc(text))
+    }
+
+    /// `<a:pPr>` for an exactly spaced paragraph: koma's line height.
+    fn ppr(lp: &LPara, extra: &str, inner: &str) -> String {
+        let h = lp.lines.first().map_or(20.0, |l| l.height);
+        format!("<a:pPr algn=\"{}\"{extra}><a:lnSpc><a:spcPts val=\"{}\"/></a:lnSpc>{inner}</a:pPr>", algn(lp.align), pts(h))
+    }
+
+    /// The end of an empty paragraph keeps its size, and so its height.
+    fn end_rpr(&mut self, lp: &LPara) -> String {
+        match lp.lines.iter().flat_map(|l| &l.pieces).next() {
+            Some(p) => format!("<a:endParaRPr lang=\"ja-JP\" sz=\"{}\"/>", sz(p.style.size)),
+            None => String::new(),
+        }
+    }
+
+    /// How far below the top of its first line PowerPoint draws the first
+    /// baseline, against koma's: what the box's top inset must make up.
+    fn first_shift(&self, lp: &LPara) -> f32 {
+        let Some(l) = lp.lines.first() else { return 0.0 };
+        (l.baseline - l.top) - ppt_baseline(l.height)
+    }
+
+    /// A shape with text: `geom` its outline (with fill and line), the text
+    /// box `r` inside insets `ins` (left, top, right, bottom).
+    #[allow(clippy::too_many_arguments)]
+    fn text_shape(&mut self, id: u32, name: &str, descr: &str, r: Rect, geom: &str, body_pr: &str, paras: &str, math: bool, fallback: Option<String>) -> String {
+        let sp = format!(
+            "<p:sp><p:nvSpPr><p:cNvPr id=\"{id}\" name=\"{}\"{descr}/><p:cNvSpPr txBox=\"1\"/><p:nvPr/></p:nvSpPr><p:spPr>{}{geom}</p:spPr><p:txBody>{body_pr}<a:lstStyle/>{paras}</p:txBody></p:sp>",
+            esc(name),
+            xfrm(r)
+        );
+        match (math, fallback) {
+            (true, Some(fb)) => format!("<mc:AlternateContent xmlns:mc=\"{MC}\"><mc:Choice xmlns:a14=\"{A14}\" Requires=\"a14\">{sp}</mc:Choice><mc:Fallback>{fb}</mc:Fallback></mc:AlternateContent>"),
+            _ => sp,
+        }
+    }
+
+    /// What readers without PowerPoint's equations draw instead: the node as
+    /// koma drew it, under the same id.
+    fn fallback(&mut self, n: &LNode, id: u32, name: &str, alt: Option<&str>) -> String {
+        let mut inner = String::new();
+        let mut b = Bounds::NONE;
+        self.prims(n, &mut inner, &mut b, alt);
+        let r = if b.empty() { n.rect } else { b.rect() };
+        let (x, y, w, h) = (emu(r.x), emu(r.y), emu(r.w).max(1), emu(r.h).max(1));
+        format!("<p:grpSp><p:nvGrpSpPr><p:cNvPr id=\"{id}\" name=\"{}\"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr><a:xfrm><a:off x=\"{x}\" y=\"{y}\"/><a:ext cx=\"{w}\" cy=\"{h}\"/><a:chOff x=\"{x}\" y=\"{y}\"/><a:chExt cx=\"{w}\" cy=\"{h}\"/></a:xfrm></p:grpSpPr>{inner}</p:grpSp>", esc(name))
+    }
+
+    /// The outline, fill and line of a node's own box (what is drawn before
+    /// its text), or none.
+    fn box_geom(&self, n: &LNode, upto: usize) -> Option<(String, Rect)> {
+        match n.prims.get(..upto)? {
+            [] => Some(("<a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom><a:noFill/>".into(), n.rect)),
+            [Prim::Rect { r, fill, stroke, radius }] => Some((format!("{}{}{}", rect_geom(*r, *radius), fill.map(solid).unwrap_or_else(|| "<a:noFill/>".into()), line(*stroke)), *r)),
+            [Prim::Ellipse { r, fill, stroke }] => Some((format!("<a:prstGeom prst=\"ellipse\"><a:avLst/></a:prstGeom>{}{}", fill.map(solid).unwrap_or_else(|| "<a:noFill/>".into()), line(*stroke)), *r)),
+            _ => None,
+        }
+    }
+
+    fn text_node(&mut self, n: &LNode, out: &mut String, b: &mut Bounds, alt: Option<&str>) -> Option<u32> {
+        let lp = n.para.as_ref()?.clone();
+        if lp.lines.iter().all(|l| l.pieces.iter().all(|p| p.text.trim().is_empty())) {
+            return None;
+        }
+        let (geom, r0) = self.box_geom(n, lp.prims)?;
+        let size = main_size(&lp);
+        let left = lp.lines.iter().map(|l| l.x).fold(f32::MAX, f32::min);
+        let right = lp.lines.iter().map(|l| l.x + l.width).fold(f32::MIN, f32::max);
+        // Insets from the lines' own place in the box, so a box with padding
+        // keeps it; room to spare on the side the text grows towards.
+        let room = slack(r0.w, size);
+        let (mut l_in, mut r_in) = (0.0, 0.0);
+        let mut r = r0;
+        let has_fill = lp.prims > 0;
+        match lp.align {
+            crate::text::TextAlign::Left => {
+                l_in = (left - r0.x).max(0.0);
+                if has_fill { r_in = l_in } else { r.w += room }
+            }
+            crate::text::TextAlign::Right => {
+                r_in = (r0.right() - right).max(0.0);
+                if has_fill { l_in = r_in } else { r.x -= room; r.w += room }
+            }
+            crate::text::TextAlign::Center => {
+                if !has_fill {
+                    r.x -= room / 2.0;
+                    r.w += room;
+                }
+            }
+        }
+        let t_in = (lp.lines[0].top - r0.y + self.first_shift(&lp)).max(0.0);
+        let wrap = if lp.wrap { "square" } else { "none" };
+        let body_pr = format!("<a:bodyPr wrap=\"{wrap}\" lIns=\"{}\" tIns=\"{}\" rIns=\"{}\" bIns=\"0\" rtlCol=\"0\" anchor=\"t\"><a:noAutofit/></a:bodyPr>", emu(l_in), emu(t_in), emu(r_in));
+        let math = has_math(&lp);
+        let runs = self.runs(&lp);
+        let end = self.end_rpr(&lp);
+        let paras = format!("<a:p>{}{runs}{end}</a:p>", Self::ppr(&lp, "", ""));
+        let id = self.id();
+        let name = self.name(n, id);
+        let descr = alt.filter(|a| !a.is_empty() && n.role == Role::Formula).map(|a| format!(" descr=\"{}\"", esc(a))).unwrap_or_default();
+        let fb = math.then(|| self.fallback(n, id, &name, alt));
+        out.push_str(&self.text_shape(id, &name, &descr, r, &geom, &body_pr, &paras, math, fb));
+        b.add(r0);
+        Some(id)
+    }
+
+    /// A list as one text box, an item a paragraph with its bullet; an item
+    /// with a step is built on its click.
+    fn list(&mut self, n: &LNode, eff: &Timeline, out: &mut String, b: &mut Bounds) -> Option<u32> {
+        let mut items = Vec::new();
+        if !collect_items(n, 0, eff, &mut items) || items.is_empty() {
+            return None;
+        }
+        let r0 = n.rect;
+        let size = items.iter().map(|it| main_size(it.para)).fold(0.0, f32::max);
+        let first = items[0].para;
+        let t_in = (first.lines[0].top - r0.y + self.first_shift(first)).max(0.0);
+        let mut r = r0;
+        r.w += slack(r0.w, size);
+        let mut paras = String::new();
+        let mut prev_bottom = first.lines[0].top;
+        let mut math = false;
+        for it in &items {
+            let lp = it.para;
+            let body_x = lp.lines.iter().map(|l| l.x).fold(f32::MAX, f32::min);
+            let mk = it.marker.lines.first()?;
+            let mp = mk.pieces.first()?;
+            let top = lp.lines[0].top;
+            let before = (top - prev_bottom).max(0.0);
+            prev_bottom = lp.lines.last().map_or(top, |l| l.top + l.height);
+            let fe = self.fonts.get(mp.style.font);
+            let mark = mp.text.trim();
+            let num = mark.strip_suffix(['.', ')']).and_then(|d| d.parse::<u32>().ok());
+            let bullet = match num {
+                Some(k) => format!("<a:buAutoNum type=\"{}\" startAt=\"{k}\"/>", if mark.ends_with(')') { "arabicParenR" } else { "arabicPeriod" }),
+                None => format!("<a:buFont typeface=\"{}\"/><a:buChar char=\"{}\"/>", esc(&fe.name), esc(mark)),
+            };
+            let inner = format!(
+                "<a:spcBef><a:spcPts val=\"{}\"/></a:spcBef><a:buClr><a:srgbClr val=\"{}\"/></a:buClr><a:buSzPct val=\"{}\"/>{bullet}",
+                pts(before),
+                hex(mp.style.color),
+                ((mp.style.size / main_size(lp).max(1.0)) * 100000.0).round() as i64
+            );
+            let extra = format!(" marL=\"{}\" indent=\"{}\" lvl=\"{}\"", emu(body_x - r0.x), emu(mk.x - body_x), it.depth.min(8));
+            math |= has_math(lp);
+            let runs = self.runs(lp);
+            let end = self.end_rpr(lp);
+            write!(paras, "<a:p>{}{runs}{end}</a:p>", Self::ppr(lp, &extra, &inner)).unwrap();
+        }
+        let body_pr = format!("<a:bodyPr wrap=\"square\" lIns=\"0\" tIns=\"{}\" rIns=\"0\" bIns=\"0\" rtlCol=\"0\" anchor=\"t\"><a:noAutofit/></a:bodyPr>", emu(t_in));
+        let id = self.id();
+        let name = self.name(n, id);
+        let fb = math.then(|| self.fallback_tree(n, id, &name));
+        out.push_str(&self.text_shape(id, &name, "", r, "<a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom><a:noFill/>", &body_pr, &paras, math, fb));
+        b.add(r0);
+        for (k, it) in items.iter().enumerate() {
+            effects_on(id, Some(k as u32), &it.tl, &mut self.effects);
+        }
+        Some(id)
+    }
+
+    /// A fallback for a whole subtree (a list with formulas in it).
+    fn fallback_tree(&mut self, n: &LNode, id: u32, name: &str) -> String {
+        let mut inner = String::new();
+        let mut b = Bounds::NONE;
+        fn all(w: &mut SlideWriter, n: &LNode, out: &mut String, b: &mut Bounds) {
+            w.prims(n, out, b, None);
+            for c in &n.children {
+                all(w, c, out, b);
+            }
+        }
+        all(self, n, &mut inner, &mut b);
+        let r = if b.empty() { n.rect } else { b.rect() };
+        let (x, y, w, h) = (emu(r.x), emu(r.y), emu(r.w).max(1), emu(r.h).max(1));
+        format!("<p:grpSp><p:nvGrpSpPr><p:cNvPr id=\"{id}\" name=\"{}\"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr><a:xfrm><a:off x=\"{x}\" y=\"{y}\"/><a:ext cx=\"{w}\" cy=\"{h}\"/><a:chOff x=\"{x}\" y=\"{y}\"/><a:chExt cx=\"{w}\" cy=\"{h}\"/></a:xfrm></p:grpSpPr>{inner}</p:grpSp>", esc(name))
+    }
+
+    /// A code block: its box, a paragraph a line.
+    fn code(&mut self, n: &LNode, out: &mut String, b: &mut Bounds) -> Option<u32> {
+        let paras: Vec<&LPara> = n.children.iter().map(|c| (c.role == Role::CodeLine && c.children.is_empty()).then_some(c.para.as_deref()).flatten()).collect::<Option<_>>()?;
+        let first = paras.first()?;
+        let (geom, r) = self.box_geom(n, n.prims.len())?;
+        let l_in = first.lines.first().map_or(0.0, |l| l.x - r.x).max(0.0);
+        let t_in = (n.children[0].rect.y - r.y + first.lines.first().map_or(0.0, |l| l.top - n.children[0].rect.y) + self.first_shift(first)).max(0.0);
+        let mut body = String::new();
+        for (c, lp) in n.children.iter().zip(&paras) {
+            let runs = self.runs(lp);
+            let end = self.end_rpr(lp);
+            let h = c.rect.h;
+            write!(body, "<a:p><a:pPr algn=\"l\"><a:lnSpc><a:spcPts val=\"{}\"/></a:lnSpc></a:pPr>{runs}{end}</a:p>", pts(h)).unwrap();
+        }
+        let body_pr = format!("<a:bodyPr wrap=\"none\" lIns=\"{}\" tIns=\"{}\" rIns=\"{}\" bIns=\"0\" rtlCol=\"0\" anchor=\"t\"><a:noAutofit/></a:bodyPr>", emu(l_in), emu(t_in), emu(l_in));
+        let id = self.id();
+        let name = self.name(n, id);
+        out.push_str(&self.text_shape(id, &name, "", r, &geom, &body_pr, &body, false, None));
+        b.add(r);
+        Some(id)
+    }
+
+    /// A table as a PowerPoint table: its columns, rows, rules and fills.
+    fn table(&mut self, n: &LNode, out: &mut String, b: &mut Bounds) -> Option<u32> {
+        let rows: Vec<&LNode> = n.children.iter().collect();
+        let first = rows.first()?;
+        let cols: Vec<f32> = first.children.iter().map(|c| c.rect.w).collect();
+        if cols.is_empty() || rows.iter().any(|r| r.children.len() != cols.len() || r.children.iter().any(|c| c.para.as_ref().is_none_or(|p| has_math(p)))) {
+            return None;
+        }
+        // Room for PowerPoint's wider setting, from what is free beside the
+        // table and never past its area.
+        let size = rows.iter().flat_map(|r| &r.children).filter_map(|c| c.para.as_deref()).map(main_size).fold(0.0, f32::max);
+        let used: f32 = cols.iter().sum();
+        let free = (n.rect.right() - (first.rect.x + used)).max(0.0);
+        let want: Vec<f32> = cols.iter().map(|w| w * 0.06 + size * 0.6).collect();
+        let k = (free / want.iter().sum::<f32>().max(1.0)).min(1.0);
+        let cols: Vec<f32> = cols.iter().zip(&want).map(|(w, e)| w + e * k).collect();
+        let mut grid = String::new();
+        for w in &cols {
+            write!(grid, "<a:gridCol w=\"{}\"/>", emu(*w)).unwrap();
+        }
+        let mut trs = String::new();
+        let mut total = Bounds::NONE;
+        for (i, row) in rows.iter().enumerate() {
+            // The row's fill and its rule below; the rule above is the row before's.
+            let fill = row.prims.iter().find_map(|p| if let Prim::Rect { fill: Some(c), .. } = p { Some(*c) } else { None });
+            let rule = |row: &LNode| row.prims.iter().find_map(|p| if let Prim::Line { color, width, .. } = p { Some((*color, *width)) } else { None });
+            let below = rule(row);
+            let above = if i > 0 { rule(rows[i - 1]) } else { None };
+            let ln = |tag: &str, s: Option<(Color, f32)>| match s {
+                Some((c, w)) => format!("<a:{tag} w=\"{}\">{}</a:{tag}>", emu(w), solid(c)),
+                None => format!("<a:{tag} w=\"0\"><a:noFill/></a:{tag}>"),
+            };
+            write!(trs, "<a:tr h=\"{}\">", emu(row.rect.h)).unwrap();
+            for c in &row.children {
+                let lp = c.para.as_ref()?.clone();
+                let first = lp.lines.first()?;
+                // The cell's padding on the side its text starts from; the
+                // other side is room for PowerPoint's wider setting.
+                let (mar_l, mar_r) = match lp.align {
+                    crate::text::TextAlign::Right => (0.0, (c.rect.right() - first.x - first.width).max(0.0)),
+                    crate::text::TextAlign::Left => ((lp.lines.iter().map(|l| l.x).fold(f32::MAX, f32::min) - c.rect.x).max(0.0), 0.0),
+                    crate::text::TextAlign::Center => (0.0, 0.0),
+                };
+                let t_in = (first.top - c.rect.y + self.first_shift(&lp)).max(0.0);
+                let runs = self.runs(&lp);
+                let end = self.end_rpr(&lp);
+                write!(
+                    trs,
+                    "<a:tc><a:txBody><a:bodyPr/><a:lstStyle/><a:p>{}{runs}{end}</a:p></a:txBody><a:tcPr marL=\"{}\" marR=\"{}\" marT=\"{}\" marB=\"0\">{}{}{}{}{}</a:tcPr></a:tc>",
+                    Self::ppr(&lp, "", ""),
+                    emu(mar_l),
+                    emu(mar_r),
+                    emu(t_in),
+                    ln("lnL", None),
+                    ln("lnR", None),
+                    ln("lnT", above),
+                    ln("lnB", below),
+                    fill.map(solid).unwrap_or_else(|| "<a:noFill/>".into())
+                )
+                .unwrap();
+            }
+            trs.push_str("</a:tr>");
+            total.add(Rect::new(row.rect.x, row.rect.y, cols.iter().sum(), row.rect.h));
+        }
+        let r = total.rect();
+        let id = self.id();
+        let name = self.name(n, id);
+        write!(
+            out,
+            "<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id=\"{id}\" name=\"{}\"/><p:cNvGraphicFramePr><a:graphicFrameLocks noGrp=\"1\"/></p:cNvGraphicFramePr><p:nvPr/></p:nvGraphicFramePr><p:xfrm><a:off x=\"{}\" y=\"{}\"/><a:ext cx=\"{}\" cy=\"{}\"/></p:xfrm><a:graphic><a:graphicData uri=\"http://schemas.openxmlformats.org/drawingml/2006/table\"><a:tbl><a:tblPr/><a:tblGrid>{grid}</a:tblGrid>{trs}</a:tbl></a:graphicData></a:graphic></p:graphicFrame>",
+            esc(&name),
+            emu(r.x),
+            emu(r.y),
+            emu(r.w),
+            emu(r.h)
+        )
+        .unwrap();
+        b.add(r);
+        Some(id)
+    }
+
+    /// A box of a diagram, its label inside it.
+    fn diagram_node(&mut self, n: &LNode, out: &mut String, b: &mut Bounds) -> Option<u32> {
+        let (geom, r) = self.box_geom(n, n.prims.len())?;
+        if n.prims.is_empty() {
+            return None;
+        }
+        let label = match n.children.as_slice() {
+            [] => None,
+            [l] if l.children.is_empty() && l.para.as_ref().is_some_and(|p| p.prims == 0 && !has_math(p)) => l.para.clone(),
+            _ => return None,
+        };
+        let paras = match &label {
+            Some(lp) => {
+                let runs = self.runs(lp);
+                let end = self.end_rpr(lp);
+                format!("<a:p>{}{runs}{end}</a:p>", Self::ppr(lp, "", ""))
+            }
+            None => "<a:p><a:endParaRPr lang=\"ja-JP\"/></a:p>".into(),
+        };
+        let body_pr = "<a:bodyPr wrap=\"square\" lIns=\"0\" tIns=\"0\" rIns=\"0\" bIns=\"0\" rtlCol=\"0\" anchor=\"ctr\"><a:noAutofit/></a:bodyPr>";
+        let id = self.id();
+        let name = self.name(n, id);
+        let sp = self.text_shape(id, &name, "", r, &geom, body_pr, &paras, false, None).replace("<p:cNvSpPr txBox=\"1\"/>", "<p:cNvSpPr/>");
+        out.push_str(&sp);
+        b.add(r);
+        Some(id)
+    }
+
+    /// An arrow: one line, its heads PowerPoint's own.
+    fn connector(&mut self, n: &LNode, out: &mut String, b: &mut Bounds) -> Option<u32> {
+        let mut line = None;
+        let mut heads = Vec::new();
+        for p in &n.prims {
+            match p {
+                Prim::Line { a, b, color, width } if line.is_none() => line = Some((*a, *b, *color, *width)),
+                Prim::Poly { pts, .. } if !pts.is_empty() => heads.push(pts.clone()),
+                _ => return None,
+            }
+        }
+        let (mut a, mut e, color, width) = line?;
+        if heads.len() > 2 || !n.children.is_empty() {
+            return None;
+        }
+        let d2 = |p: (f32, f32), q: (f32, f32)| (p.0 - q.0).powi(2) + (p.1 - q.1).powi(2);
+        let (mut head, mut tail) = (false, false);
+        for h in &heads {
+            // The head's tip: its point farthest from the line's other end.
+            let near_end = h.iter().map(|&p| d2(p, e)).fold(f32::MAX, f32::min) < h.iter().map(|&p| d2(p, a)).fold(f32::MAX, f32::min);
+            let other = if near_end { a } else { e };
+            let tip = h.iter().copied().max_by(|p, q| d2(*p, other).total_cmp(&d2(*q, other)))?;
+            if near_end {
+                e = tip;
+                tail = true;
+            } else {
+                a = tip;
+                head = true;
+            }
+        }
+        let r = Rect::new(a.0.min(e.0), a.1.min(e.1), (a.0 - e.0).abs(), (a.1 - e.1).abs());
+        let flip = format!("{}{}", if e.0 < a.0 { " flipH=\"1\"" } else { "" }, if e.1 < a.1 { " flipV=\"1\"" } else { "" });
+        let end = |tag: &str, on: bool| if on { format!("<a:{tag} type=\"triangle\" w=\"med\" len=\"med\"/>") } else { String::new() };
+        let id = self.id();
+        let name = self.name(n, id);
+        write!(
+            out,
+            "<p:cxnSp><p:nvCxnSpPr><p:cNvPr id=\"{id}\" name=\"{}\"/><p:cNvCxnSpPr/><p:nvPr/></p:nvCxnSpPr><p:spPr><a:xfrm{flip}><a:off x=\"{}\" y=\"{}\"/><a:ext cx=\"{}\" cy=\"{}\"/></a:xfrm><a:prstGeom prst=\"line\"><a:avLst/></a:prstGeom><a:ln w=\"{}\" cap=\"rnd\">{}{}{}</a:ln></p:spPr></p:cxnSp>",
+            esc(&name),
+            emu(r.x),
+            emu(r.y),
+            emu(r.w),
+            emu(r.h),
+            emu(width),
+            solid(color),
+            end("headEnd", head),
+            end("tailEnd", tail)
+        )
+        .unwrap();
+        b.add(r);
+        Some(id)
+    }
+}
+
+fn rect_geom(r: Rect, radius: f32) -> String {
+    let rad = radius.min(r.w / 2.0).min(r.h / 2.0).max(0.0);
+    if rad > 0.01 {
+        format!("<a:prstGeom prst=\"roundRect\"><a:avLst><a:gd name=\"adj\" fmla=\"val {}\"/></a:avLst></a:prstGeom>", ((rad / r.w.min(r.h)) * 100000.0).round().min(50000.0) as i64)
+    } else {
+        "<a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom>".into()
+    }
+}
+
+/// One item of a list: its bullet, its text, how deep, when it shows.
+struct Item<'a> {
+    marker: &'a LPara,
+    para: &'a LPara,
+    depth: usize,
+    tl: Timeline,
+}
+
+/// The items of `list` and of the lists inside them, in order; false when
+/// an item holds more than a paragraph and lists (a code block, a picture),
+/// which a paragraph cannot.
+fn collect_items<'a>(list: &'a LNode, depth: usize, inherited: &Timeline, out: &mut Vec<Item<'a>>) -> bool {
+    let tl = compose(inherited, &list.op);
+    if !list.prims.is_empty() {
+        return false;
+    }
+    for item in &list.children {
+        if item.role != Role::ListItem || !item.prims.is_empty() {
+            return false;
+        }
+        let [marker, body] = item.children.as_slice() else { return false };
+        let item_tl = compose(&compose(&tl, &item.op), &marker.op);
+        let Some(mp) = marker.para.as_deref().filter(|p| p.prims == 0 && marker.prims.iter().all(|x| matches!(x, Prim::Glyphs(_)))) else { return false };
+        let mark = mp.lines.first().and_then(|l| l.pieces.first()).map(|p| p.text.trim().to_string()).unwrap_or_default();
+        let numbered = mark.strip_suffix(['.', ')']).is_some_and(|d| d.parse::<u32>().is_ok());
+        if !numbered && mark.chars().count() != 1 {
+            return false;
+        }
+        let body_tl = compose(&item_tl, &body.op);
+        let (text, rest): (&LNode, &[LNode]) = match body.children.split_first() {
+            _ if body.para.is_some() => (body, &[]),
+            Some((t, rest)) if body.prims.is_empty() => (t, rest),
+            _ => return false,
+        };
+        let Some(tp) = text.para.as_deref().filter(|p| p.prims == 0 && text.children.is_empty() && !p.lines.is_empty()) else { return false };
+        let tl = if std::ptr::eq(text, body) { body_tl.clone() } else { compose(&body_tl, &text.op) };
+        out.push(Item { marker: mp, para: tp, depth, tl });
+        for sub in rest {
+            if sub.role != Role::List || !collect_items(sub, depth + 1, &body_tl, out) {
+                return false;
+            }
+        }
+    }
+    true
 }

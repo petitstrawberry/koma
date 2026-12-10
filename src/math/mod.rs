@@ -9,12 +9,18 @@ mod parse;
 mod symbols;
 
 pub use layout::{Item, MathBox};
-pub use parse::Error;
+pub use parse::{ArrayKind, Error, Node, TextFont};
+pub use symbols::{styled, Class, Variant};
 
 use crate::text::Fonts;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::Arc;
+
+/// The formula as a tree, for outputs that set formulas themselves (PPTX).
+pub fn parse(tex: &str) -> Result<Vec<Node>, Error> {
+    parse::parse(tex)
+}
 
 /// Check the source; the error's range is a byte range in `tex`.
 pub fn check(tex: &str) -> Result<(), Error> {

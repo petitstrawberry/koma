@@ -78,7 +78,7 @@ theme: default
 ```sh
 koma build talk.md          # talk.md と同じフォルダに talk.pdf, talk.html, talk.layout.json
 koma build talk.md --png    # png/talk-01-0.png, ...
-koma build talk.md --pptx   # talk.pptx（PowerPoint で直せる文字、ステップはアニメーション）
+koma build talk.md --pptx   # talk.pptx（PowerPoint の段落・箇条書き・表・数式で組む。ステップはアニメーション）
 koma check talk.md          # 診断だけを表示
 ```
 

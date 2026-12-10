@@ -26,6 +26,7 @@ pub mod lint;
 pub mod lir;
 pub mod math;
 pub mod out_json;
+pub mod out_omml;
 pub mod out_pdf;
 pub mod out_pptx;
 pub mod out_svg;
@@ -780,7 +781,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
         let deck = root.join("d.md");
-        std::fs::write(&deck, "---\nkoma: 1\ntitle: 題 & co\n---\n\n## 見出し {#h}\n\n- 一つ目\n- 二つ目 {.step}\n\n$x^2$\n\n::: notes\n話すこと\n:::\n\n---\n\n## 次 {#h}\n").unwrap();
+        std::fs::write(&deck, "---\nkoma: 1\ntitle: 題 & co\n---\n\n## 見出し {#h}\n\n- 一つ目\n- 二つ目 {.step}\n\n文中の $x^2$ も\n\n::: notes\n話すこと\n:::\n\n---\n\n## 次 {#h}\n\n| a | b |\n|--|--|\n| 1 | 2 |\n").unwrap();
         let out = Session::new(Search::default()).compile(&deck, &Options { formats: vec![Format::Pptx], ..Default::default() });
         assert_eq!(out.errors, 0, "{}", out.report(false));
         let zip = out.pptx.expect("a pptx");
@@ -790,8 +791,13 @@ mod tests {
         let get = |n: &str| String::from_utf8(parts.iter().find(|(p, _)| p == n).unwrap_or_else(|| panic!("{n}")).1.clone()).unwrap();
         assert!(get("[Content_Types].xml").contains("/ppt/slides/slide2.xml"));
         let s1 = get("ppt/slides/slide1.xml");
-        assert!(s1.contains("<a:t>一つ目</a:t>") && s1.contains("<a:t>二つ目</a:t>"), "{s1}");
-        assert!(s1.contains("presetClass=\"entr\"") && s1.contains("<a:custGeom>"), "{s1}");
+        // A list is one text box, an item a paragraph with its bullet; the
+        // item with a step is built on its click.
+        assert!(s1.contains("<a:t>一つ目</a:t>") && s1.contains("<a:t>二つ目</a:t>") && s1.matches("<a:buChar").count() == 2, "{s1}");
+        assert!(s1.contains("presetClass=\"entr\"") && s1.contains("<p:pRg st=\"1\" end=\"1\"/>") && s1.contains("build=\"p\""), "{s1}");
+        // A formula is an equation in its paragraph, koma's drawing for readers without them.
+        assert!(s1.contains("<a14:m><m:oMath") && s1.contains("<mc:Fallback>") && s1.contains("<a:custGeom>"), "{s1}");
+        assert!(get("ppt/slides/slide2.xml").contains("<a:tbl>"));
         assert!(get("ppt/slides/slide2.xml").contains("p159:morph") && s1.contains("name=\"!!h\""), "{s1}");
         assert!(get("ppt/notesSlides/notesSlide1.xml").contains("話すこと"));
         assert!(get("docProps/core.xml").contains("題 &amp; co"));
