@@ -333,6 +333,8 @@ pub struct Style {
     /// Background behind the run (inline code, highlights).
     pub bg: Option<Color>,
     pub underline: bool,
+    /// A line through the text, `~~...~~`.
+    pub strike: bool,
     /// Baseline shift in px, up positive (citation markers sit below).
     pub rise: f32,
 }
@@ -995,6 +997,11 @@ pub fn paint_ex(fonts: &Fonts, para: &Para, r: Rect, ex: &[Excl]) -> (Vec<Prim>,
                     width: (style.size * 0.06).max(1.0),
                 });
             }
+            if style.strike {
+                // Through the middle of the Japanese, a little above the x-height's.
+                let y = r.y + line.baseline - style.size * 0.32;
+                deco.push(Prim::Line { a: (start_pen, y), b: (start_pen + ink_w, y), color: style.color, width: (style.size * 0.06).max(1.0) });
+            }
             // One glyph run per font inside the style run (fallback glyphs differ).
             let mut a = 0;
             while a < pg.len() {
@@ -1037,7 +1044,7 @@ mod tests {
     }
 
     fn para(text: &str) -> Para {
-        let style = Style { font: FontId::Sans, size: 30.0, color: Color::WHITE, bg: None, underline: false, rise: 0.0 };
+        let style = Style { font: FontId::Sans, size: 30.0, color: Color::WHITE, bg: None, underline: false, strike: false, rise: 0.0 };
         Para { runs: vec![Run::new(text, style)], align: TextAlign::Left, line_height: 1.5, wrap: true, balance: false }
     }
 

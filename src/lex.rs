@@ -55,6 +55,8 @@ pub enum Kind {
     Math,
     Strong,
     Emphasis,
+    /// `~~...~~`.
+    Strike,
     /// The target of a link or an image.
     Link,
     /// `[^label]`.
@@ -96,6 +98,7 @@ pub enum Role {
     Math,
     Strong,
     Emphasis,
+    Strike,
     Link,
 }
 
@@ -121,6 +124,7 @@ impl Role {
             Role::Math => "markup.math",
             Role::Strong => "markup.bold",
             Role::Emphasis => "markup.italic",
+            Role::Strike => "markup.strikethrough",
             Role::Link => "markup.underline.link",
         }
     }
@@ -147,6 +151,7 @@ impl Kind {
             Kind::Math => Role::Math,
             Kind::Strong => Role::Strong,
             Kind::Emphasis => Role::Emphasis,
+            Kind::Strike => Role::Strike,
             Kind::Link => Role::Link,
         }
     }
@@ -474,6 +479,14 @@ fn inline(l: &str, from: usize, trailing: Option<usize>, out: &mut Out) -> bool 
                     return true;
                 }
             },
+            b'~' if l[i..].starts_with("~~") => {
+                if let Some(e) = find(i + 2, "~~").filter(|&e| e > i + 2) {
+                    out.push(i, e + 2, Kind::Strike);
+                    // What is inside is coloured too.
+                }
+                i += 2;
+                continue;
+            }
             b'*' | b'_' => {
                 let c = b[i];
                 let run = b[i..].iter().take_while(|&&x| x == c).count().min(2);
@@ -587,7 +600,7 @@ mod tests {
         let t = lexed(concat!(
             "---\nkoma: 1\ntitle: こんにちは😀\n# 覚え書き\n---\n\n",
             "--- title {.dark}\n\n# 題😀 `code`\n\n---\n\n",
-            "## 本文 {#top}\n\n- **太字**と`コード`と[印]{.mark}と[^a] {.step}\n1. 数式 $e^{i\\pi}$ と *強調*\n> 引用\n\n",
+            "## 本文 {#top}\n\n- **太字**と`コード`と[印]{.mark}と[^a] {.step}\n1. 数式 $e^{i\\pi}$ と *強調* と ~~消し~~\n> 引用\n\n",
             "![図](figs/a.svg){width=0.5}\n\n::: chart.bar {max=10 color=#2f6fde title=\"a b\"}\n| a | b |\n:::\n\n",
             "::: canvas {h=360}\n:: box {#a x=0} **入力**\n:::\n\n",
             "````md\n```rust\nlet x = \"**no**\";\n```\n--- title\n````\n\n$$\nx^2\n$$\n\n<!-- メモ\n--- title\n続き --> 後 `c`\n\n[^a]: 出典\n",
@@ -611,6 +624,7 @@ mod tests {
         has(&t, "[^a]", Reference);
         has(&t, "$e^{i\\pi}$", Math);
         has(&t, "*強調*", Emphasis);
+        has(&t, "~~消し~~", Strike);
         has(&t, "(figs/a.svg)", Link);
         has(&t, "width", AttrKey);
         has(&t, "=", AttrEquals);

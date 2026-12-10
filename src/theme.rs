@@ -484,7 +484,7 @@ impl<'a> Builder<'a> {
         let show_num = self.t.paginate && !s.attrs.has("nonum") && def.name != "title";
         if show_num {
             let (font, color) = if self.t.num_bold { (FontId::SansBold, self.fg) } else { (FontId::Sans, if self.on_accent { self.fg } else { self.t.muted }) };
-            let style = Style { font, size: self.t.small, color, bg: None, underline: false, rise: 0.0 };
+            let style = Style { font, size: self.t.small, color, bg: None, underline: false, strike: false, rise: 0.0 };
             let num = Node::new(Role::PageNumber, Kind::Text(para(vec![Run::new(number.to_string(), style)], TextAlign::Right, 1.2)));
             let mut corner = Node::new(Role::Decoration, Kind::Layer { h: Align::End, v: Align::End }).pad(Edges { top: 0.0, right: 40.0, bottom: 26.0, left: 0.0 });
             corner.children.push(num);
@@ -679,7 +679,7 @@ impl<'a> Builder<'a> {
     }
 
     fn style(&self, font: FontId, size: f32) -> Style {
-        Style { font, size: size * self.scale, color: self.fg, bg: None, underline: false, rise: 0.0 }
+        Style { font, size: size * self.scale, color: self.fg, bg: None, underline: false, strike: false, rise: 0.0 }
     }
 
     fn text_node(&mut self, role: Role, text: &Inlines, style: Style, align: TextAlign, lh: f32, b: &Block) -> Node {
@@ -1084,8 +1084,8 @@ impl<'a> Builder<'a> {
                         out.push(Run::new(joined.clone(), st.clone()));
                     }
                 }
-                Inline::SoftBreak(_) | Inline::HardBreak => out.push(Run::new("\n", Style { bg: None, underline: false, ..st.clone() })),
-                Inline::Math { tex, display } => out.push(Run { text: tex.clone(), style: Style { bg: None, underline: false, ..st.clone() }, math: Some(MathRun { display: *display }) }),
+                Inline::SoftBreak(_) | Inline::HardBreak => out.push(Run::new("\n", Style { bg: None, underline: false, strike: false, ..st.clone() })),
+                Inline::Math { tex, display } => out.push(Run { text: tex.clone(), style: Style { bg: None, underline: false, strike: false, ..st.clone() }, math: Some(MathRun { display: *display }) }),
                 Inline::Strong(c) => {
                     let s = Style { font: bold(st.font), ..st.clone() };
                     self.runs_into(c, &s, out);
@@ -1095,6 +1095,10 @@ impl<'a> Builder<'a> {
                     let s = Style { color: self.t.accent, ..st.clone() };
                     self.runs_into(c, &s, out);
                 }
+                Inline::Strike(c) => {
+                    let s = Style { strike: true, ..st.clone() };
+                    self.runs_into(c, &s, out);
+                }
                 Inline::Code(t) => {
                     let bg = if self.on_accent { None } else { Some(self.t.inline_code_bg.unwrap_or(self.t.code_bg.mix(self.t.rule, 0.6))) };
                     out.push(Run::new(t.clone(), Style { font: FontId::Mono, size: st.size * 0.88, bg, ..st.clone() }));
@@ -1102,7 +1106,7 @@ impl<'a> Builder<'a> {
                 Inline::Ref { num, .. } => {
                     // Lowered `[n]`, joined to the word before it.
                     let t = if *num == 0 { "\u{2060}[?]".to_string() } else { format!("\u{2060}[{num}]") };
-                    out.push(Run::new(t, Style { size: st.size * 0.62, rise: -st.size * 0.12, bg: None, underline: false, ..st.clone() }));
+                    out.push(Run::new(t, Style { size: st.size * 0.62, rise: -st.size * 0.12, bg: None, underline: false, strike: false, ..st.clone() }));
                 }
                 Inline::Link(c, _) => {
                     let s = Style { color: self.t.accent, underline: true, ..st.clone() };

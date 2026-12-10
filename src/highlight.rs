@@ -75,7 +75,7 @@ pub fn koma_lines(lines: &[String], size: f32, fg: Color, colors: &CodeColors) -
                     Role::String | Role::Code | Role::Math | Role::Link => (colors.string, false),
                     Role::Comment | Role::Operator | Role::Bracket => (colors.comment, false),
                     Role::Heading | Role::Strong => (fg, true),
-                    Role::Plain | Role::Emphasis => (fg, false),
+                    Role::Plain | Role::Emphasis | Role::Strike => (fg, false),
                 };
                 push(&mut out, &line[i..i + c.len_utf8()], size, color, bold);
             }
@@ -89,7 +89,7 @@ fn push(out: &mut Vec<Run>, text: &str, size: f32, color: Color, bold: bool) {
     if text.is_empty() {
         return;
     }
-    let style = Style { font: if bold { FontId::MonoBold } else { FontId::Mono }, size, color, bg: None, underline: false, rise: 0.0 };
+    let style = Style { font: if bold { FontId::MonoBold } else { FontId::Mono }, size, color, bg: None, underline: false, strike: false, rise: 0.0 };
     if let Some(last) = out.last_mut() {
         if last.style == style {
             last.text.push_str(text);

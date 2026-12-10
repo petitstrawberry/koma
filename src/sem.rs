@@ -143,6 +143,8 @@ pub enum Inline {
     Text(String),
     Strong(Inlines),
     Emph(Inlines),
+    /// `~~...~~`: struck through.
+    Strike(Inlines),
     Code(String),
     Span(Inlines, Attrs),
     Link(Inlines, String),
@@ -168,7 +170,7 @@ pub fn plain_text(inl: &Inlines) -> String {
                 Inline::Ref { num, .. } => s.push_str(&format!("[{num}]")),
                 Inline::SoftBreak(joined) => s.push_str(joined),
                 Inline::HardBreak => s.push(' '),
-                Inline::Strong(c) | Inline::Emph(c) | Inline::Span(c, _) | Inline::Link(c, _) => go(c, s),
+                Inline::Strong(c) | Inline::Emph(c) | Inline::Strike(c) | Inline::Span(c, _) | Inline::Link(c, _) => go(c, s),
             }
         }
     }

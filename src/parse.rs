@@ -329,7 +329,7 @@ fn walk_block(b: &mut Block, f: &mut impl FnMut(&mut Inline)) {
 fn walk_inlines(inl: &mut Inlines, f: &mut impl FnMut(&mut Inline)) {
     for i in inl {
         match i {
-            Inline::Strong(c) | Inline::Emph(c) | Inline::Span(c, _) | Inline::Link(c, _) => walk_inlines(c, f),
+            Inline::Strong(c) | Inline::Emph(c) | Inline::Strike(c) | Inline::Span(c, _) | Inline::Link(c, _) => walk_inlines(c, f),
             _ => f(i),
         }
     }
@@ -842,7 +842,7 @@ fn last_char(inl: &Inlines) -> Option<char> {
         Inline::Text(t) | Inline::Code(t) => t.chars().last(),
         Inline::Math { .. } | Inline::Ref { .. } => Some('x'),
         Inline::SoftBreak(_) | Inline::HardBreak => None,
-        Inline::Strong(c) | Inline::Emph(c) | Inline::Span(c, _) | Inline::Link(c, _) => last_char(c),
+        Inline::Strong(c) | Inline::Emph(c) | Inline::Strike(c) | Inline::Span(c, _) | Inline::Link(c, _) => last_char(c),
     }
 }
 
@@ -851,7 +851,7 @@ fn first_char(inl: &Inlines) -> Option<char> {
         Inline::Text(t) | Inline::Code(t) => t.chars().next(),
         Inline::Math { .. } | Inline::Ref { .. } => Some('x'),
         Inline::SoftBreak(_) | Inline::HardBreak => None,
-        Inline::Strong(c) | Inline::Emph(c) | Inline::Span(c, _) | Inline::Link(c, _) => first_char(c),
+        Inline::Strong(c) | Inline::Emph(c) | Inline::Strike(c) | Inline::Span(c, _) | Inline::Link(c, _) => first_char(c),
     }
 }
 
@@ -1150,6 +1150,17 @@ pub fn parse_inlines(s: &str, off: usize, diags: &mut Diags) -> Inlines {
                 continue;
             }
         }
+        if c == b'~' && s[i..].starts_with("~~") {
+            if let Some(end) = s[i + 2..].find("~~") {
+                if end > 0 {
+                    flush(&mut buf, &mut out);
+                    let inner = parse_inlines(&s[i + 2..i + 2 + end], off + i + 2, diags);
+                    out.push(Inline::Strike(inner));
+                    i += 2 + end + 2;
+                    continue;
+                }
+            }
+        }
         if c == b'*' && s[i..].starts_with("**") {
             if let Some(end) = s[i + 2..].find("**") {
                 if end > 0 {
@@ -1410,5 +1421,15 @@ mod tests {
         let listed: Vec<usize> = deck.slides[1].refs.iter().map(|r| r.0).collect();
         assert_eq!(listed, vec![1, 3]);
         assert_eq!(plain_text(&deck.slides[1].refs[1].1), "Z");
+    }
+
+    /// `~~...~~` strikes through what is in it, which is itself parsed;
+    /// a lone `~` is text.
+    #[test]
+    fn strikethrough() {
+        let mut d = Diags::default();
+        let inl = parse_inlines("~~**Node.js**~~ と ~ と ~~~~", 0, &mut d);
+        assert!(matches!(&inl[0], Inline::Strike(c) if matches!(&c[0], Inline::Strong(_))), "{inl:?}");
+        assert_eq!(plain_text(&inl), "Node.js と ~ と ~~~~");
     }
 }
