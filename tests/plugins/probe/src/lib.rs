@@ -1,9 +1,9 @@
 //! A test plugin written with ordinary `std` for WASI: it reads a file,
 //! the clock and hashed randomness, tries the network, prints and sleeps,
-//! so the tests can check what koma grants plugins and what it refuses.
+//! so the tests can check what mekuru grants plugins and what it refuses.
 
-wit_bindgen::generate!({ path: "../../../wit/koma-plugin.wit", world: "plugin" });
-use koma::plugin::types::*;
+wit_bindgen::generate!({ path: "../../../wit/mekuru-plugin.wit", world: "plugin" });
+use mekuru::plugin::types::*;
 struct P;
 fn text(s: String) -> Tree {
     let e = Edges { top: 0.0, right: 0.0, bottom: 0.0, left: 0.0 };

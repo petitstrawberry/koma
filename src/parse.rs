@@ -146,7 +146,7 @@ pub fn parse(src: &SourceFile, diags: &mut Diags) -> Deck {
                 if brk.is_some() && i > start && !lines[i - 1].is_blank() && is_text_line(lines[i - 1].trimmed()) {
                     diags
                         .warn(l.span(), "`---` is always a slide break here, not a heading underline")
-                        .hint("koma does not support setext headings; write `## Title` instead, and leave a blank line before `---` to silence this");
+                        .hint("mekuru does not support setext headings; write `## Title` instead, and leave a blank line before `---` to silence this");
                 }
             }
         }
@@ -396,7 +396,7 @@ fn parse_blocks(lines: &[Line], diags: &mut Diags, ctx: Ctx) -> Vec<Block> {
 
         if ctx == Ctx::Slide && after_blank && l.indent() >= 4 && !matches!(out.last(), Some(Block { kind: BlockKind::List { .. }, .. })) {
             diags
-                .warn(l.span(), "indentation never makes a code block in koma; this is read as a paragraph")
+                .warn(l.span(), "indentation never makes a code block in mekuru; this is read as a paragraph")
                 .hint("use a ``` fence for code");
         }
         after_blank = false;

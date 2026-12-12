@@ -1,16 +1,16 @@
 # iOS アプリの設計（案）
 
-スマホ・iPad から、git リポジトリにある koma のデッキを編集し、koma でその場でプレビューして、コミット・push まで終えるアプリ。アプリは Swift（SwiftUI）、組版は koma をそのまま使う。
+スマホ・iPad から、git リポジトリにある mekuru のデッキを編集し、mekuru でその場でプレビューして、コミット・push まで終えるアプリ。アプリは Swift（SwiftUI）、組版は mekuru をそのまま使う。
 
-- **対象：** koma のデッキ（front matter に `koma:` があるファイル）を含む git リポジトリなら何でもよい。フォルダの決まりは置かない。slides リポジトリはその 1 つ
+- **対象：** mekuru のデッキ（front matter に `mekuru:` があるファイル）を含む git リポジトリなら何でもよい。フォルダの決まりは置かない。slides リポジトリはその 1 つ
 - **push の後：** 何が起きるかはリポジトリ次第（slides なら GitHub Actions がサイトに公開する）。アプリは CI に依存しない
-- **書き出し：** プレビューも PDF も端末の上で koma が作る。PDF は共有シートから書き出せるので、CI がなくても発表に使える
+- **書き出し：** プレビューも PDF も端末の上で mekuru が作る。PDF は共有シートから書き出せるので、CI がなくても発表に使える
 
 ## 確かめたこと（2026-12-09）
 
 | 項目 | 結果 |
 |:--|:--|
-| koma を iOS 向けにビルド | シミュレータ（`aarch64-apple-ios-sim`）・実機（`aarch64-apple-ios`）ともにコンパイルとリンクが通る。変更は不要 |
+| mekuru を iOS 向けにビルド | シミュレータ（`aarch64-apple-ios-sim`）・実機（`aarch64-apple-ios`）ともにコンパイルとリンクが通る。変更は不要 |
 | プラグイン | iOS では JIT が使えないため、wasmtime のインタプリタ Pulley を使うようにした（`src/plugin.rs`、iOS でだけ有効）。シミュレータでチャートと QR のプラグインが動き、出力も Mac と同じ |
 | プラグインの上限 | Pulley でも、無限ループ（計算量の上限）・パニック・眠り続ける（10 秒）・与えていない関数の取り込みは止まってエラーになる。ただし無限ループが止まるまで 9.5 秒かかった（Mac では一瞬）。インタプリタは遅いので、計算量の上限より先に時間の上限に当たりうる |
 | フォント | 組み込みのフォント（Noto Sans JP など）が使われる |
@@ -23,34 +23,34 @@
 - Swift からの呼び出し
 - 実機での速さ。Mac では 19 枚のデッキの全体ビルドが 0.1 秒
 
-## 1. koma をライブラリにする
+## 1. mekuru をライブラリにする
 
 今の `compile` は `main.rs` の中にあり、引数（`Args`）を受けてファイルに書き出す。これをライブラリに移し、CLI はその上に載せる。
 
 - **入力と出力：** デッキのパスと出力形式を受け取り、PDF のバイト列・フレームごとの SVG・診断（重大度、メッセージ、行と列）・`layout.json` を返す。ファイルには書かない（書くのは CLI）
-- **プロセス全体の状態を引数に：** `KOMA_THEME_PATH`・`KOMA_PLUGIN_PATH`・`KOMA_FONT_PATH`・`~/.config/koma` の探索（`project.rs`、`main.rs`）は、呼び出し側が渡す探索パスにする。CLI は今までどおり環境変数から作って渡す
-- **セッション：** 何度もコンパイルする呼び出し側のために、フォントとコンパイル済みのプラグインを持ち越す `Session` を用意する。今はプラグインのキャッシュがコンパイルごとに作り直されているので、1 文字打つたびにプラグインを再コンパイルすることになる（Pulley ではとくに重い）。`koma watch` も同じ恩恵を受ける
-- **Swift から呼ぶ：** UniFFI で Swift のバインディングを生成し、XCFramework（iOS・iOS シミュレータ・macOS）にまとめて、Swift Package の binary target として配る。作るのは koma の CI
+- **プロセス全体の状態を引数に：** `MEKURU_THEME_PATH`・`MEKURU_PLUGIN_PATH`・`MEKURU_FONT_PATH`・`~/.config/mekuru` の探索（`project.rs`、`main.rs`）は、呼び出し側が渡す探索パスにする。CLI は今までどおり環境変数から作って渡す
+- **セッション：** 何度もコンパイルする呼び出し側のために、フォントとコンパイル済みのプラグインを持ち越す `Session` を用意する。今はプラグインのキャッシュがコンパイルごとに作り直されているので、1 文字打つたびにプラグインを再コンパイルすることになる（Pulley ではとくに重い）。`mekuru watch` も同じ恩恵を受ける
+- **Swift から呼ぶ：** UniFFI で Swift のバインディングを生成し、XCFramework（iOS・iOS シミュレータ・macOS）にまとめて、Swift Package の binary target として配る。作るのは mekuru の CI
 
 ## 2. プラグイン
 
 - iOS では Pulley（実装済み、シミュレータで確認）
 - 上限は時間で決まりやすいので、iOS では計算量の上限を下げて、無限ループを早く止める
-- プラグインと読み取りを許可するフォルダは、アプリが持つリポジトリの中を指す（`koma.toml` の `[paths] plugins` の相対パスがそのまま使える）
+- プラグインと読み取りを許可するフォルダは、アプリが持つリポジトリの中を指す（`mekuru.toml` の `[paths] plugins` の相対パスがそのまま使える）
 
 ## 3. ファイルと同期：アプリに git を組み込む
 
-koma が読むのは 1 ファイルではなくフォルダの木（デッキの上の `koma.toml`、`figs/`、テーマやプラグインのフォルダ）なので、アプリはリポジトリをまるごと手元に持つ。clone → 編集 → プレビュー → コミット → push をアプリの中で一続きにする。
+mekuru が読むのは 1 ファイルではなくフォルダの木（デッキの上の `mekuru.toml`、`figs/`、テーマやプラグインのフォルダ）なので、アプリはリポジトリをまるごと手元に持つ。clone → 編集 → プレビュー → コミット → push をアプリの中で一続きにする。
 
-- **実装：** libgit2（Rust の `git2`。libgit2 と OpenSSL はソースからビルドして同梱）。koma と同じ Rust のライブラリに含め、まとめて 1 つの XCFramework にする。git は koma の CLI には要らないので、koma 本体とは別のクレート（アプリ用のコア）に置き、そこから koma を呼ぶ
+- **実装：** libgit2（Rust の `git2`。libgit2 と OpenSSL はソースからビルドして同梱）。mekuru と同じ Rust のライブラリに含め、まとめて 1 つの XCFramework にする。git は mekuru の CLI には要らないので、mekuru 本体とは別のクレート（アプリ用のコア）に置き、そこから mekuru を呼ぶ
 - **通信：** HTTPS だけ。SSH は使わない
-- **ログイン（実装済み）：** GitHub の Device Flow。アプリがコードを出し、github.com（同じ端末でもほかの端末でもよい）で入力して許可する。コードが出るとアプリがコードをコピーし、github.com のページをアプリ内のブラウザ（`ASWebAuthenticationSession`。Safari とログイン状態を共有）で開き、許可されたら閉じる。koma 用の OAuth App を 1 つ登録して使う。Device Flow はクライアントシークレットが要らないので、アプリにも外にも秘密を置かずに済む
+- **ログイン（実装済み）：** GitHub の Device Flow。アプリがコードを出し、github.com（同じ端末でもほかの端末でもよい）で入力して許可する。コードが出るとアプリがコードをコピーし、github.com のページをアプリ内のブラウザ（`ASWebAuthenticationSession`。Safari とログイン状態を共有）で開き、許可されたら閉じる。mekuru 用の OAuth App を 1 つ登録して使う。Device Flow はクライアントシークレットが要らないので、アプリにも外にも秘密を置かずに済む
 - **ログイン（案）：** 「GitHub でログイン」をタップ → アプリ内のブラウザ（`ASWebAuthenticationSession`）で許可 → アプリに戻って完了、のほうが手数は少ない。ただし GitHub はコードをトークンに換えるときに PKCE を使ってもクライアントシークレットを求める（2025 年 7 月の PKCE 対応後も同じ）ので、交換だけをする関数（Cloudflare Workers など）を置いて運用することになる。置くかどうかは未定。以下はこの案のための記述を含む
   - スコープは `repo`（非公開を含め、ユーザーが触れるリポジトリを読み書きできる）。OAuth App ではリポジトリ単位に絞れない。Working Copy などの git アプリと同じ
-  - 戻り先は `koma://oauth/callback`。`state` と PKCE で、途中で差し替えられていないことを確かめる
+  - 戻り先は `mekuru://oauth/callback`。`state` と PKCE で、途中で差し替えられていないことを確かめる
   - 戻ってきたコードをトークンに換えるにはクライアントシークレットが要る。シークレットはアプリに埋め込まず、交換だけをする小さな関数（Cloudflare Workers など）に置く。アプリはコードをそこへ送り、トークンを受け取る
   - トークンは Keychain に保存し、git の操作では libgit2 の認証コールバックで渡す
-  - 登録した koma の OAuth App では、トークンは 8 時間で切れ、リフレッシュトークンが付いてくる（試験で確認）。切れる前にリフレッシュトークンで更新する。更新にもクライアントシークレットが要るので、交換用の関数を通す
+  - 登録した mekuru の OAuth App では、トークンは 8 時間で切れ、リフレッシュトークンが付いてくる（試験で確認）。切れる前にリフレッシュトークンで更新する。更新にもクライアントシークレットが要るので、交換用の関数を通す
   - ログアウトは Keychain から消し、交換用の関数を通して GitHub 側のトークンも取り消す
   - Organization のリポジトリは、その Organization が OAuth App の利用を制限していれば、管理者の承認が要る（GitHub の仕組み）
   - GitHub 以外のホスト（GitLab や自前のサーバ）は、HTTPS のユーザー名とトークンを入力する形で後から対応できる。ログインの画面は GitHub 用だけ作る
@@ -66,13 +66,13 @@ koma が読むのは 1 ファイルではなくフォルダの木（デッキの
 確かめたこと（2026-12-09）：
 
 - `git2`（libgit2 と OpenSSL を同梱）は、iOS シミュレータ向けと実機向けにビルドとリンクが通る。実機向けは `IPHONEOS_DEPLOYMENT_TARGET` を指定しないと、C のコードと Rust の対象 OS のバージョンが食い違ってリンクに失敗する
-- シミュレータで、HTTPS の clone（koma リポジトリ、浅い clone で 9 秒）・コミット・fetch が動いた
+- シミュレータで、HTTPS の clone（mekuru リポジトリ、浅い clone で 9 秒）・コミット・fetch が動いた
 - 非公開の試験用リポジトリに対して、シミュレータで次が動いた（試験プログラムはそのリポジトリの中。ブラウザから戻れないので Device Flow でログインした）
   - OAuth App のトークンでの clone（0.8 秒）・コミット・push
   - 先に別の場所から push されていると push が拒否される → fetch して rebase → push し直せる。履歴はマージコミットなしの一直線になる
   - 両方で同じ行を変えると、rebase が衝突で止まり、衝突したファイルが分かる（中止して元に戻せる）
 
-アプリに組み込んだ（2026-12-09、koma-app）：
+アプリに組み込んだ（2026-12-09、mekuru-app）：
 
 - コア（`core/src/git.rs`）に clone・変更の一覧・コミット・同期。同期は fetch → サーバーにだけ新しいコミットがあれば fast-forward、両方にあれば rebase → push。同じ箇所が両方で変わっていたら何も変えずに止め、ファイルごとにどちらを残すか選ばせる（選ぶとファイル全体がその側の内容になる）。コミットしていない変更は上書きしない（fast-forward がそのファイルに触れるなら止まり、rebase は先にコミットを求める）。テストはこの Mac の中の bare リポジトリをサーバー代わりにして行う
 - libgit2 の TLS は iOS では Apple の Security フレームワーク（証明書は OS の信頼ストア）。OpenSSL は git2 が iOS で引き込むのでビルドするが、使わない
@@ -85,16 +85,16 @@ koma が読むのは 1 ファイルではなくフォルダの木（デッキの
 
 ## 4. 画面
 
-- **エディタ：** TextKit 2 の `UITextView`。色付けは koma 自身のパーサから字句の範囲を返してもらって行う（VS Code の文法と二重に持たない）。診断は該当行に下線と一覧
+- **エディタ：** TextKit 2 の `UITextView`。色付けは mekuru 自身のパーサから字句の範囲を返してもらって行う（VS Code の文法と二重に持たない）。診断は該当行に下線と一覧
 - **プレビュー：** 入力が止まって 0.3 秒ほどでバックグラウンドでコンパイルし、PDF を PDFKit で表示。iPad は左右に並べ、iPhone はタブで切り替え。カーソルのあるスライドへ移る
-- **一覧：** リポジトリの中の koma のデッキを探して並べる（front matter の `title` と `date`、なければファイル名と更新日）。新しいデッキは場所を選んで `koma new` 相当で作る
+- **一覧：** リポジトリの中の mekuru のデッキを探して並べる（front matter の `title` と `date`、なければファイル名と更新日）。新しいデッキは場所を選んで `mekuru new` 相当で作る
 - **画像：** 写真やファイルからデッキと同じフォルダ（またはその `figs/`）に追加し、`![](...)` を挿入する
 
 ## 進める順
 
-1. koma のライブラリ化（`Session`、ファイルに書かない API、探索パスを引数に）。CLI と `koma watch` をその上に載せ替える — 済み（`src/lib.rs`）。プラグインの時間の上限も `Session` で設定できる
-2. UniFFI と XCFramework。最小の SwiftUI アプリでデッキを開いてプレビューする（実機でサンドボックスの中の動作と速さを確かめる） — シミュレータと実機で済み。アプリは別リポジトリ [petitstrawberry/koma-app](https://github.com/petitstrawberry/koma-app)（非公開。Nix＋Tuist、コアは koma をリビジョンで固定）。初回起動時に koma の `examples/` のツアーと紹介の Deck を置く
+1. mekuru のライブラリ化（`Session`、ファイルに書かない API、探索パスを引数に）。CLI と `mekuru watch` をその上に載せ替える — 済み（`src/lib.rs`）。プラグインの時間の上限も `Session` で設定できる
+2. UniFFI と XCFramework。最小の SwiftUI アプリでデッキを開いてプレビューする（実機でサンドボックスの中の動作と速さを確かめる） — シミュレータと実機で済み。アプリは別リポジトリ [petitstrawberry/mekuru-app](https://github.com/petitstrawberry/mekuru-app)（非公開。Nix＋Tuist、コアは mekuru をリビジョンで固定）。初回起動時に mekuru の `examples/` のツアーと紹介の Deck を置く
 3. ログインと git（clone・fetch・コミット・push、push が拒否されたときの rebase） — 実装済み。実機で GitHub 相手の push まで確認。pull と衝突はまだ
 4. エディタの色付けと診断、画像の追加
 
-アプリは別リポジトリ（Swift）にし、koma のリリースの XCFramework を使う。
+アプリは別リポジトリ（Swift）にし、mekuru のリリースの XCFramework を使う。

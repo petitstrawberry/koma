@@ -1,6 +1,6 @@
-# koma for VS Code
+# mekuru for VS Code
 
-koma のデッキ（Markdown）に、koma の記法の色付け・スニペットと、補完・ヒント・エラー表示を足します。Markdown の拡張として動くので、プレビューなど Markdown の機能はそのまま使えます。数式（`$...$`）の色付けは VS Code 組み込みの Markdown Math が行います。
+mekuru のデッキ（Markdown）に、mekuru の記法の色付け・スニペットと、補完・ヒント・エラー表示を足します。Markdown の拡張として動くので、プレビューなど Markdown の機能はそのまま使えます。数式（`$...$`）の色付けは VS Code 組み込みの Markdown Math が行います。
 
 ## 色付けとスニペット
 
@@ -10,15 +10,15 @@ koma のデッキ（Markdown）に、koma の記法の色付け・スニペッ�
 - `[^ラベル]`：参照
 - `{#id .flag key=value}`：見出し・段落・項目・表の行末、画像の直後
 - `[文字]{.mark}`：文中の一部への属性
-- スニペット：`koma`（新しいデッキ）、`slide`、`columns`、`callout`、`notes`
+- スニペット：`mekuru`（新しいデッキ）、`slide`、`columns`、`callout`、`notes`
 
 コードブロック・インラインコード・数式の中は色付けしません。
 
-koma の記法がどこにあるかは、`koma lsp` が決めます（セマンティックトークン）。koma のアプリと同じ判定です。このため、拡張は Markdown のセマンティックハイライトを既定で有効にします。`koma` が見つからないときは、拡張に含まれる文法が同じ色分けを行います。
+mekuru の記法がどこにあるかは、`mekuru lsp` が決めます（セマンティックトークン）。mekuru のアプリと同じ判定です。このため、拡張は Markdown のセマンティックハイライトを既定で有効にします。`mekuru` が見つからないときは、拡張に含まれる文法が同じ色分けを行います。
 
 ## 補完・ヒント・エラー表示
 
-koma 本体の言語サーバー（`koma lsp`）に接続して動きます。前書きに `koma:` がある Markdown だけが対象で、ほかの Markdown には何も出しません。
+mekuru 本体の言語サーバー（`mekuru lsp`）に接続して動きます。前書きに `mekuru:` がある Markdown だけが対象で、ほかの Markdown には何も出しません。
 
 | 機能 | 内容 |
 |:--|:--|
@@ -28,26 +28,26 @@ koma 本体の言語サーバー（`koma lsp`）に接続して動きます。�
 
 補完の一覧は、`--- `・`::: `・`{`・`.`・`=` などを打つと自動で出ます。前書きの設定のように行頭から打ちはじめる場所では、Ctrl+Space（macOS では ⌃Space）で出します。VS Code は Markdown では入力中に一覧を自動では出さない設定になっているためです。
 
-候補とヒントは、ビルドのときに検査するのと同じ表から作っています。そのため、候補に出るものは手元の koma がそのまま受け付けます。説明の文は、koma の診断と同じく英語です。
+候補とヒントは、ビルドのときに検査するのと同じ表から作っています。そのため、候補に出るものは手元の mekuru がそのまま受け付けます。説明の文は、mekuru の診断と同じく英語です。
 
-`koma lsp` のある版の koma が必要です。`koma` が `PATH` にない場合は、設定 `koma.path` にコマンドのパスを書きます。Dock などから起動した VS Code は、シェルの `PATH` を引き継がないことがあります。
+`mekuru lsp` のある版の mekuru が必要です。`mekuru` が `PATH` にない場合は、設定 `mekuru.path` にコマンドのパスを書きます。Dock などから起動した VS Code は、シェルの `PATH` を引き継がないことがあります。
 
 ```json
-{ "koma.path": "/Users/you/.cargo/bin/koma" }
+{ "mekuru.path": "/Users/you/.cargo/bin/mekuru" }
 ```
 
 ### Nix と direnv で使う
 
-Deck を置くリポジトリが `flake.nix` を持つ場合は、koma を devShell に加え、direnv で読み込む方法が使えます。koma の版がリポジトリごとに固定され、`koma.path` の設定は要りません。
+Deck を置くリポジトリが `flake.nix` を持つ場合は、mekuru を devShell に加え、direnv で読み込む方法が使えます。mekuru の版がリポジトリごとに固定され、`mekuru.path` の設定は要りません。
 
 ```nix
 {
-  inputs.koma.url = "github:petitstrawberry/koma";
+  inputs.mekuru.url = "github:petitstrawberry/mekuru";
 
-  outputs = { nixpkgs, koma, ... }: {
+  outputs = { nixpkgs, mekuru, ... }: {
     devShells.aarch64-darwin.default =
       let pkgs = nixpkgs.legacyPackages.aarch64-darwin; in
-      pkgs.mkShell { packages = [ koma.packages.aarch64-darwin.default ]; };
+      pkgs.mkShell { packages = [ mekuru.packages.aarch64-darwin.default ]; };
   };
 }
 ```
@@ -58,11 +58,11 @@ Deck を置くリポジトリが `flake.nix` を持つ場合は、koma を devSh
 use flake
 ```
 
-VS Code には direnv の拡張機能（`mkhl.direnv`）をインストールします。フォルダを開くと devShell の `PATH` が読み込まれ、`koma` が見つかります。読み込みより先にサーバーの起動が失敗した場合は、「koma: Restart Language Server」を実行します。
+VS Code には direnv の拡張機能（`mkhl.direnv`）をインストールします。フォルダを開くと devShell の `PATH` が読み込まれ、`mekuru` が見つかります。読み込みより先にサーバーの起動が失敗した場合は、「mekuru: Restart Language Server」を実行します。
 
-koma を新しくするには `nix flake update koma` を実行します。`koma lsp` のない古い版が固定されていると、サーバーは起動しません。
+mekuru を新しくするには `nix flake update mekuru` を実行します。`mekuru lsp` のない古い版が固定されていると、サーバーは起動しません。
 
-koma を更新したあとは、コマンドパレットの「koma: Restart Language Server」でサーバーを起動し直せます。
+mekuru を更新したあとは、コマンドパレットの「mekuru: Restart Language Server」でサーバーを起動し直せます。
 
 ## インストール
 
@@ -71,7 +71,7 @@ Node.js が必要です。このフォルダで `.vsix` を作り、VS Code に�
 ```sh
 npm install
 npm run package
-code --install-extension koma-0.3.0.vsix
+code --install-extension mekuru-0.3.0.vsix
 ```
 
 VS Code Insiders では `code-insiders` を使います。
@@ -80,5 +80,5 @@ VS Code Insiders では `code-insiders` を使います。
 
 ```sh
 npm install && npm run build
-ln -s "$PWD" ~/.vscode/extensions/petitstrawberry.koma-0.3.0
+ln -s "$PWD" ~/.vscode/extensions/petitstrawberry.mekuru-0.3.0
 ```

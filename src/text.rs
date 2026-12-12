@@ -86,7 +86,7 @@ pub struct Resolved {
 
 impl Fonts {
     /// Fonts are found by family name (deck `fonts/` directory, then
-    /// `KOMA_FONT_PATH`, then the system), and the file each one came from is
+    /// `MEKURU_FONT_PATH`, then the system), and the file each one came from is
     /// reported, so a build is reproducible without paths in the deck.
     pub fn load(req: &FontRequest, diags: &mut Diags) -> Result<Fonts, String> {
         use usvg::fontdb::{Database, Family, Query, Source, Stretch, Style, Weight};
@@ -157,7 +157,7 @@ impl Fonts {
             None => {
                 let id = pair(&sans_list).ok_or_else(|| {
                     format!(
-                        "none of these fonts is installed: {}\n  searched `fonts/` next to the deck, `[paths] fonts` in koma.toml, KOMA_FONT_PATH and the system fonts\n  hint: install Noto Sans CJK (e.g. `fonts-noto-cjk`), put font files in `fonts/` next to the deck, or name an installed family with `font: ...` in the deck settings",
+                        "none of these fonts is installed: {}\n  searched `fonts/` next to the deck, `[paths] fonts` in mekuru.toml, MEKURU_FONT_PATH and the system fonts\n  hint: install Noto Sans CJK (e.g. `fonts-noto-cjk`), put font files in `fonts/` next to the deck, or name an installed family with `font: ...` in the deck settings",
                         sans_list.join(", ")
                     )
                 })?;

@@ -44,7 +44,7 @@ pub struct LNode {
 }
 
 /// A paragraph as the layout broke it: what an output that sets its own text
-/// needs to keep the lines koma chose.
+/// needs to keep the lines mekuru chose.
 #[derive(Clone, Debug)]
 pub struct LPara {
     pub align: crate::text::TextAlign,

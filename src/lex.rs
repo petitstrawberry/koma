@@ -1,6 +1,6 @@
 //! What each part of a deck's text is, for an editor to colour: the one place
-//! that decides it, for every editor. `koma lsp` answers with these as
-//! semantic tokens, and an app that embeds koma asks for them directly.
+//! that decides it, for every editor. `mekuru lsp` answers with these as
+//! semantic tokens, and an app that embeds mekuru asks for them directly.
 //!
 //! It goes by the same rules as the parser (what opens a code block, what a
 //! slide break is, where attributes may stand), and it is forgiving: it runs
@@ -67,7 +67,7 @@ pub enum Kind {
 
 /// What a kind of token is to a colour theme. Every editor colours by
 /// these, so a deck reads alike in all of them: the theme decides the
-/// colour, koma decides which parts share one.
+/// colour, mekuru decides which parts share one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Role {
     /// Text like any other.
@@ -156,9 +156,9 @@ impl Kind {
         }
     }
 
-    /// Whether this is koma's own notation, not Markdown's: what an editor
-    /// that already colours Markdown still needs from koma.
-    pub fn is_koma(self) -> bool {
+    /// Whether this is mekuru's own notation, not Markdown's: what an editor
+    /// that already colours Markdown still needs from mekuru.
+    pub fn is_mekuru(self) -> bool {
         use Kind::*;
         matches!(self, Layout | Fence | Component | Plugin | Brace | AttrId | AttrFlag | AttrKey | AttrEquals | AttrValue | AttrNumber | AttrColor | Reference)
     }
@@ -174,41 +174,41 @@ pub struct Token {
 
 /// The tokens of a deck, in order of their start. A later token may lie
 /// inside an earlier one (code in a heading, attributes in strong text).
-/// The deck in a ```koma block is lexed as a deck, as it is coloured on
+/// The deck in a ```mekuru block is lexed as a deck, as it is coloured on
 /// the slide.
 pub fn tokens(text: &str) -> Vec<Token> {
     lex(text, true)
 }
 
-/// The tokens of a deck, a ```koma block in it left as code: for an editor
+/// The tokens of a deck, a ```mekuru block in it left as code: for an editor
 /// whose grammar colours that block, as it colours a ```rust block.
 pub fn deck_tokens(text: &str) -> Vec<Token> {
     lex(text, false)
 }
 
-fn lex(text: &str, koma_blocks: bool) -> Vec<Token> {
+fn lex(text: &str, mekuru_blocks: bool) -> Vec<Token> {
     let mut out = Vec::new();
     let mut state = State::Start;
-    // In a ```koma block: its fence, and where the deck in it has got to.
-    let mut koma: Option<(char, usize, State)> = None;
+    // In a ```mekuru block: its fence, and where the deck in it has got to.
+    let mut mekuru: Option<(char, usize, State)> = None;
     let mut at = 0;
     for line in text.split_inclusive('\n') {
         let body = line.trim_end_matches(['\n', '\r']);
         let out = &mut Out { at, tokens: &mut out };
-        match koma {
+        match mekuru {
             Some((mark, n, _)) if closes(body, mark, n) => {
                 out.push(0, body.len(), Kind::Code);
-                koma = None;
+                mekuru = None;
                 state = State::Body;
             }
-            Some((mark, n, inner)) => koma = Some((mark, n, lex_line(body, inner, out))),
+            Some((mark, n, inner)) => mekuru = Some((mark, n, lex_line(body, inner, out))),
             None => {
                 let before = state;
                 state = lex_line(body, state, out);
                 if let (false, State::CodeBlock(mark, n)) = (matches!(before, State::CodeBlock(..)), state) {
                     let lang = body.trim_start().trim_start_matches(mark).split(|c: char| c.is_whitespace() || c == '{').next();
-                    if koma_blocks && lang == Some("koma") {
-                        koma = Some((mark, n, State::Start));
+                    if mekuru_blocks && lang == Some("mekuru") {
+                        mekuru = Some((mark, n, State::Start));
                     }
                 }
             }
@@ -568,12 +568,12 @@ mod tests {
         assert!(tokens.iter().any(|(t, k)| *t == text && *k == kind), "no {kind:?} `{text}` in {tokens:?}");
     }
 
-    /// A ```koma block holds a deck: it is coloured as one, up to the fence
+    /// A ```mekuru block holds a deck: it is coloured as one, up to the fence
     /// that closes it. Other code is code.
     #[test]
-    fn a_koma_block_is_coloured_as_a_deck() {
-        let t = lexed("## 例\n\n```koma {size=0.9}\n::: canvas {h=200}\n:: box {#me x=0} 僕\n:::\n```\n\n```md\n::: canvas\n```\n\n::: callout\n:::\n");
-        has(&t, "```koma {size=0.9}", Code);
+    fn a_mekuru_block_is_coloured_as_a_deck() {
+        let t = lexed("## 例\n\n```mekuru {size=0.9}\n::: canvas {h=200}\n:: box {#me x=0} 僕\n:::\n```\n\n```md\n::: canvas\n```\n\n::: callout\n:::\n");
+        has(&t, "```mekuru {size=0.9}", Code);
         has(&t, "canvas", Component);
         has(&t, "h", AttrKey);
         has(&t, "box", Component);
@@ -585,10 +585,10 @@ mod tests {
         assert_eq!(t.iter().filter(|(x, k)| *x == "canvas" && *k == Component).count(), 1, "the md block is code: {t:?}");
     }
 
-    /// For an editor, whose grammar colours a ```koma block, it is code.
+    /// For an editor, whose grammar colours a ```mekuru block, it is code.
     #[test]
-    fn a_koma_block_may_be_left_as_code() {
-        let text = "## 例\n\n```koma\n::: canvas {h=200}\n:::\n```\n\n::: callout\n:::\n";
+    fn a_mekuru_block_may_be_left_as_code() {
+        let text = "## 例\n\n```mekuru\n::: canvas {h=200}\n:::\n```\n\n::: callout\n:::\n";
         let t: Vec<(&str, Kind)> = deck_tokens(text).iter().map(|t| (&text[t.start..t.end], t.kind)).collect();
         assert!(t.contains(&("::: canvas {h=200}", Code)), "{t:?}");
         assert!(!t.contains(&("canvas", Component)), "{t:?}");
@@ -598,14 +598,14 @@ mod tests {
     #[test]
     fn a_deck_is_told_apart() {
         let t = lexed(concat!(
-            "---\nkoma: 1\ntitle: こんにちは😀\n# 覚え書き\n---\n\n",
+            "---\nmekuru: 1\ntitle: こんにちは😀\n# 覚え書き\n---\n\n",
             "--- title {.dark}\n\n# 題😀 `code`\n\n---\n\n",
             "## 本文 {#top}\n\n- **太字**と`コード`と[印]{.mark}と[^a] {.step}\n1. 数式 $e^{i\\pi}$ と *強調* と ~~消し~~\n> 引用\n\n",
             "![図](figs/a.svg){width=0.5}\n\n::: chart.bar {max=10 color=#2f6fde title=\"a b\"}\n| a | b |\n:::\n\n",
             "::: canvas {h=360}\n:: box {#a x=0} **入力**\n:::\n\n",
             "````md\n```rust\nlet x = \"**no**\";\n```\n--- title\n````\n\n$$\nx^2\n$$\n\n<!-- メモ\n--- title\n続き --> 後 `c`\n\n[^a]: 出典\n",
         ));
-        has(&t, "koma", Key);
+        has(&t, "mekuru", Key);
         has(&t, " こんにちは😀", Value);
         has(&t, "# 覚え書き", Comment);
         has(&t, "title", Layout);
@@ -647,12 +647,12 @@ mod tests {
         assert_eq!(t.iter().filter(|(_, k)| *k == Rule).count(), 2, "the slide breaks: {t:?}");
         assert_eq!(t.iter().filter(|(_, k)| *k == Layout).count(), 1, "not the one in code, nor the one in a comment: {t:?}");
         assert!(!t.iter().any(|(s, k)| *k == Strong && s.contains("no")), "nothing is told apart inside code");
-        assert!(!t.iter().any(|(s, k)| k.is_koma() && s.contains("pi")), "nor inside math");
+        assert!(!t.iter().any(|(s, k)| k.is_mekuru() && s.contains("pi")), "nor inside math");
     }
 
     #[test]
     fn braces_that_are_not_attributes_are_text() {
-        let t = lexed("---\nkoma: 1\n---\n\n集合 {a, b} と {x} は本文 {.step}\n");
+        let t = lexed("---\nmekuru: 1\n---\n\n集合 {a, b} と {x} は本文 {.step}\n");
         assert_eq!(t.iter().filter(|(_, k)| *k == Brace).count(), 2, "{t:?}");
         has(&t, ".step", AttrFlag);
         assert!(lexed("--- some prose\n").is_empty());
@@ -660,12 +660,12 @@ mod tests {
 
     #[test]
     fn half_typed_text_does_not_panic() {
-        for s in ["", "---", "---\nkoma", "**", "`", "$", "[a](", "{", ":::", "::: {", "::: a {b=", "--- {", "--- t {.a", "# ", "*😀", "\\", "\\😀", "<!--", "$$", "```", "- ", "1", "_a_b_", "😀{.x", "a ]( b", ":: box {", ":: box {x=\"", "[^", "[a]{", "![a](b){w=", "x {#"] {
+        for s in ["", "---", "---\nmekuru", "**", "`", "$", "[a](", "{", ":::", "::: {", "::: a {b=", "--- {", "--- t {.a", "# ", "*😀", "\\", "\\😀", "<!--", "$$", "```", "- ", "1", "_a_b_", "😀{.x", "a ]( b", ":: box {", ":: box {x=\"", "[^", "[a]{", "![a](b){w=", "x {#"] {
             for cut in 0..=s.len() {
                 if s.is_char_boundary(cut) {
                     let _ = tokens(&s[..cut]);
-                    let _ = tokens(&format!("---\nkoma: 1\n---\n{}", &s[..cut]));
-                    let _ = tokens(&format!("---\nkoma: 1\n---\n{}}}", &s[..cut]));
+                    let _ = tokens(&format!("---\nmekuru: 1\n---\n{}", &s[..cut]));
+                    let _ = tokens(&format!("---\nmekuru: 1\n---\n{}}}", &s[..cut]));
                 }
             }
         }

@@ -1,7 +1,7 @@
 #!/bin/sh
 # Builds the example plugins into qr.wasm and chart.wasm next to this script.
 # Needs the wasm32-unknown-unknown target, lld and wasm-tools: `nix develop`
-# in the koma repository has them.
+# in the mekuru repository has them.
 set -eu
 cd "$(dirname "$0")"
 cargo build --release --target wasm32-unknown-unknown

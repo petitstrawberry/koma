@@ -139,10 +139,10 @@ impl Default for Tokens {
     }
 }
 
-pub(crate) const CONFIG_KEYS: &[&str] = &["koma", "theme", "title", "author", "date", "description", "event", "draft", "breaks", "aspect", "accent", "bg", "fg", "font-size", "paginate", "font", "font-mono", "font-math", "font-serif", "font-regular", "font-bold"];
+pub(crate) const CONFIG_KEYS: &[&str] = &["mekuru", "theme", "title", "author", "date", "description", "event", "draft", "breaks", "aspect", "accent", "bg", "fg", "font-size", "paginate", "font", "font-mono", "font-math", "font-serif", "font-regular", "font-bold"];
 
 /// One deck setting: from the deck's front matter (with its place in the
-/// source), or from the `koma.toml` it shares with other decks.
+/// source), or from the `mekuru.toml` it shares with other decks.
 struct Setting<'a> {
     key: &'a str,
     value: &'a str,
@@ -160,7 +160,7 @@ impl Setting<'_> {
 }
 
 /// The deck's tokens, and the files they were read from (theme files).
-/// Settings in `koma.toml` apply unless the deck's front matter sets the same key.
+/// Settings in `mekuru.toml` apply unless the deck's front matter sets the same key.
 pub fn tokens_from_config(deck: &Deck, base_dir: &std::path::Path, project: &crate::project::Project, diags: &mut Diags) -> (Tokens, Vec<PathBuf>) {
     let mut t = Tokens::default();
     let mut files = Vec::new();
@@ -193,11 +193,11 @@ pub fn tokens_from_config(deck: &Deck, base_dir: &std::path::Path, project: &cra
             e.error(diags, format!("`{}` expects {expect}, got `{}`", e.key, e.value));
         };
         match e.key {
-            "koma" => {
-                if e.value != KOMA_SYNTAX {
+            "mekuru" => {
+                if e.value != MEKURU_SYNTAX {
                     match e.value.parse::<u32>() {
                         Ok(v) if v > 1 => {
-                            e.error(diags, format!("this deck is written for koma syntax {v}; this koma reads syntax {KOMA_SYNTAX}")).hint("update koma");
+                            e.error(diags, format!("this deck is written for mekuru syntax {v}; this mekuru reads syntax {MEKURU_SYNTAX}")).hint("update mekuru");
                         }
                         _ => bad(diags, "the syntax version, `1`"),
                     }
@@ -270,16 +270,16 @@ pub fn tokens_from_config(deck: &Deck, base_dir: &std::path::Path, project: &cra
             }
         }
     }
-    if !deck.config.iter().any(|e| e.key == "koma") {
+    if !deck.config.iter().any(|e| e.key == "mekuru") {
         diags
-            .warn(None, "the deck does not declare that it is written for koma")
-            .hint(format!("add `koma: {KOMA_SYNTAX}` to the front matter, the `---` block at the top of the file"));
+            .warn(None, "the deck does not declare that it is written for mekuru")
+            .hint(format!("add `mekuru: {MEKURU_SYNTAX}` to the front matter, the `---` block at the top of the file"));
     }
     (t, files)
 }
 
-/// The version of the deck language this build reads; decks declare it as `koma: 1`.
-pub const KOMA_SYNTAX: &str = "1";
+/// The version of the deck language this build reads; decks declare it as `mekuru: 1`.
+pub const MEKURU_SYNTAX: &str = "1";
 
 // ---------------------------------------------------------------------------
 
@@ -367,7 +367,7 @@ pub struct Builder<'a> {
     skip: usize,
     /// Components written in WASM, and where to find them.
     pub plugins: crate::plugin::Plugins,
-    /// Data files plugins were given (for `koma watch`).
+    /// Data files plugins were given (for `mekuru watch`).
     plugin_files: Vec<PathBuf>,
     /// The width each plugin's component was given, by its place in the
     /// source, learned from laying the slide out once with placeholders.
@@ -733,10 +733,10 @@ impl<'a> Builder<'a> {
                 check_attrs(self.diags, &b.attrs, b.span, "a code block", CODE_ATTRS.0, CODE_ATTRS.1);
                 let size = t.code * b.attrs.num("size", b.span, self.diags).unwrap_or(1.0) * self.scale;
                 let mut kids = Vec::new();
-                let mut koma = crate::highlight::is_koma(lang.as_deref())
-                    .then(|| crate::highlight::koma_lines(lines, size, self.fg, &self.t.code_colors).into_iter());
+                let mut mekuru = crate::highlight::is_mekuru(lang.as_deref())
+                    .then(|| crate::highlight::mekuru_lines(lines, size, self.fg, &self.t.code_colors).into_iter());
                 for (i, line) in lines.iter().enumerate() {
-                    let runs = match koma.as_mut().and_then(|k| k.next()) {
+                    let runs = match mekuru.as_mut().and_then(|k| k.next()) {
                         Some(runs) => runs,
                         None => crate::highlight::runs(lang.as_deref(), line, size, self.fg, &self.t.code_colors),
                     };
@@ -988,7 +988,7 @@ impl<'a> Builder<'a> {
         n.span(b.span).key(key).op(appear(b.step))
     }
 
-    /// Files the deck read while building (for `koma watch`): images, plugins
+    /// Files the deck read while building (for `mekuru watch`): images, plugins
     /// and the data files they were given.
     pub fn image_paths(&self) -> Vec<PathBuf> {
         let mut v: Vec<PathBuf> = self.images.keys().map(|p| self.base_dir.join(p)).collect();
@@ -1210,7 +1210,7 @@ impl<'a> Builder<'a> {
         None
     }
 
-    /// A component from a plugin: koma hands it the attributes, the blocks
+    /// A component from a plugin: mekuru hands it the attributes, the blocks
     /// inside and the theme, and builds the tree it answers with.
     #[cfg(feature = "plugins")]
     fn c_plugin(&mut self, name: &str, span: Span, info: &crate::plugin::Info, width: f32, b: &Block, children: &[Block]) -> Option<Node> {
@@ -1366,7 +1366,7 @@ impl<'a> Builder<'a> {
         Ok(node)
     }
 
-    /// A plugin's text, set as koma sets it.
+    /// A plugin's text, set as mekuru sets it.
     #[cfg(feature = "plugins")]
     fn plugin_para(&mut self, x: &crate::plugin::host::Text) -> Result<crate::text::Para, String> {
         use crate::plugin::host as h;

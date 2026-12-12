@@ -1,4 +1,4 @@
-# 白地に赤のアクセント。koma の既定のテーマ。
+# 白地に赤のアクセント。mekuru の既定のテーマ。
 # ほかのテーマも、base を書かなければこの値から始まる。
 # 自分のテーマを作るときは、このファイルを写して書き換えるか、
 # base = "default" として変えたい値だけを書く。
@@ -50,7 +50,7 @@ palette = "light"         # light | dark | github。下の 5 色をまとめて�
 # type = "#24649f"
 
 [fonts]
-# 書かなければ、koma に内蔵のフォント（Noto Sans JP など）を使う
+# 書かなければ、mekuru に内蔵のフォント（Noto Sans JP など）を使う
 # text = ["Noto Sans JP", "Hiragino Sans"]   # 本文と見出し。候補を前から順に探す
 # mono = "Noto Sans Mono"                    # コード
 # math = "NewComputerModern Math"            # 数式（OpenType MATH を持つもの）

@@ -38,16 +38,16 @@ impl Palette {
     }
 }
 
-/// Whether a code block's language is koma's own notation.
-pub fn is_koma(lang: Option<&str>) -> bool {
-    matches!(lang, Some("koma"))
+/// Whether a code block's language is mekuru's own notation.
+pub fn is_mekuru(lang: Option<&str>) -> bool {
+    matches!(lang, Some("mekuru"))
 }
 
-/// The lines of a block of koma's own notation, coloured by the tokenizer
+/// The lines of a block of mekuru's own notation, coloured by the tokenizer
 /// the editors use: a deck's source on a slide reads as it does in an
 /// editor. The whole block is read at once, as a deck is, so a line is
 /// coloured by what comes before it (a code block, a comment).
-pub fn koma_lines(lines: &[String], size: f32, fg: Color, colors: &CodeColors) -> Vec<Vec<Run>> {
+pub fn mekuru_lines(lines: &[String], size: f32, fg: Color, colors: &CodeColors) -> Vec<Vec<Run>> {
     use crate::lex::Role;
     let text = lines.join("\n");
     let tokens = crate::lex::tokens(&text);
@@ -168,14 +168,14 @@ pub fn runs(lang: Option<&str>, line: &str, size: f32, fg: Color, colors: &CodeC
 mod tests {
     use super::*;
 
-    /// koma's notation is coloured as the editors colour it, and a line by
+    /// mekuru's notation is coloured as the editors colour it, and a line by
     /// what comes before it in the block.
     #[test]
-    fn koma_is_coloured_as_in_an_editor() {
+    fn mekuru_is_coloured_as_in_an_editor() {
         let c = Palette::GitHub.colors();
         let fg = Color::hex("#000000").unwrap();
         let lines: Vec<String> = ["::: canvas {h=200}", ":: box {#me x=0} 僕", ":::", "", "```rust", "::: not a block", "```"].map(String::from).to_vec();
-        let runs = koma_lines(&lines, 20.0, fg, &c);
+        let runs = mekuru_lines(&lines, 20.0, fg, &c);
         assert_eq!(runs.len(), lines.len());
         let color = |line: usize, text: &str| runs[line].iter().find(|r| r.text == text).map(|r| r.style.color);
         assert_eq!(color(0, ":::"), Some(c.keyword));
@@ -188,7 +188,7 @@ mod tests {
         assert_eq!(color(1, " 僕"), Some(fg), "{:?}", runs[1]);
         assert_eq!(color(3, " "), Some(fg), "an empty line keeps its height");
         assert_eq!(color(5, "::: not a block"), Some(c.string), "inside a code block, all of it is code");
-        // Other languages are not read as koma.
-        assert!(is_koma(Some("koma")) && !is_koma(Some("md")) && !is_koma(None));
+        // Other languages are not read as mekuru.
+        assert!(is_mekuru(Some("mekuru")) && !is_mekuru(Some("md")) && !is_mekuru(None));
     }
 }

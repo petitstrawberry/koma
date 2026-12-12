@@ -1,4 +1,4 @@
-# Example plugins for koma. Not part of koma's own build: run ./build.sh,
+# Example plugins for mekuru. Not part of mekuru's own build: run ./build.sh,
 # which writes qr.wasm and chart.wasm next to it.
 [workspace]
 resolver = "3"

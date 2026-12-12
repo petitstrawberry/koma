@@ -20,7 +20,7 @@ jobs:
       - name: Examples build without diagnostics
         run: |
           for f in examples/*.md; do
-            ./result/bin/koma check "$f" 2> log.txt || { cat log.txt; exit 1; }
+            ./result/bin/mekuru check "$f" 2> log.txt || { cat log.txt; exit 1; }
             cat log.txt
             grep -q '0 error(s), 0 warning(s)' log.txt
           done

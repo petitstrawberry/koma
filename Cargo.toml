@@ -1,5 +1,5 @@
 [package]
-name = "koma"
+name = "mekuru"
 version = "0.1.0"
 edition = "2024"
 license = "MIT OR Apache-2.0"
@@ -11,7 +11,7 @@ default = ["embed-fonts", "plugins"]
 # machine with no suitable fonts installed. Installed fonts still win.
 embed-fonts = []
 # Components written in WASM (`::: qr` from qr.wasm), run with wasmtime and
-# its WASI. Off, koma is about 19 MB smaller and a deck naming a plugin is an
+# its WASI. Off, mekuru is about 19 MB smaller and a deck naming a plugin is an
 # error.
 plugins = ["dep:wasmtime", "dep:wasmtime-wasi", "dep:tokio"]
 

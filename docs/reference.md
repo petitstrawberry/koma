@@ -1,4 +1,4 @@
-# koma リファレンス
+# mekuru リファレンス
 
 - [コマンド](#コマンド)
 - [ファイルの構成](#ファイルの構成)
@@ -24,13 +24,13 @@
 ## コマンド
 
 ```
-koma build <deck.md> [-o DIR] [--pdf] [--html] [--svg] [--png] [--json] [--pptx] [--handout] [--force] [--strict] [--embed]
-koma check <deck.md>
-koma watch <deck.md> [-o DIR] [--pdf] [--html] [--port N]
-koma new <deck.md> [--theme NAME]
-koma theme [NAME]
-koma lsp
-koma complete <deck.md> --at LINE:COLUMN
+mekuru build <deck.md> [-o DIR] [--pdf] [--html] [--svg] [--png] [--json] [--pptx] [--handout] [--force] [--strict] [--embed]
+mekuru check <deck.md>
+mekuru watch <deck.md> [-o DIR] [--pdf] [--html] [--port N]
+mekuru new <deck.md> [--theme NAME]
+mekuru theme [NAME]
+mekuru lsp
+mekuru complete <deck.md> --at LINE:COLUMN
 ```
 
 | コマンド | 内容 |
@@ -38,8 +38,8 @@ koma complete <deck.md> --at LINE:COLUMN
 | `build` | デッキをビルドする。出力形式を指定しない場合は PDF・HTML・JSON |
 | `check` | 診断だけを表示する。何も書き出さない |
 | `watch` | ファイルが変わるたびにビルドし直す。`--pdf`（既定）は PDF を OS の既定のビューワーで開き、`--html` は HTML を配信してブラウザで開く |
-| `new` | 新しいデッキのファイルを書き出す。`--theme` でテーマ名かテーマファイルのパスを指定できる。`--theme` を付けなければ前書きに `theme:` を書かない（[`koma.toml`](#komatoml) のテーマか `default` になる）。既存のファイルは上書きしない |
-| `theme` | 使えるテーマを一覧する。組み込みのテーマに加えて、名前で探せる場所（[テーマを名前で探す](#テーマを名前で探す)）にあるテーマも出す。`koma theme lab` のように名前を付けると、そのテーマを TOML で書き出す（[テーマファイル](#テーマファイル)） |
+| `new` | 新しいデッキのファイルを書き出す。`--theme` でテーマ名かテーマファイルのパスを指定できる。`--theme` を付けなければ前書きに `theme:` を書かない（[`mekuru.toml`](#mekurutoml) のテーマか `default` になる）。既存のファイルは上書きしない |
+| `theme` | 使えるテーマを一覧する。組み込みのテーマに加えて、名前で探せる場所（[テーマを名前で探す](#テーマを名前で探す)）にあるテーマも出す。`mekuru theme lab` のように名前を付けると、そのテーマを TOML で書き出す（[テーマファイル](#テーマファイル)） |
 | `lsp` | エディタ向けの言語サーバー（[エディタとの連携](#エディタとの連携)） |
 | `complete` | エディタ向け。その位置に書ける候補を JSON で出す（[エディタとの連携](#エディタとの連携)） |
 
@@ -53,24 +53,24 @@ koma complete <deck.md> --at LINE:COLUMN
 | `--embed` | HTML の画像をすべて HTML の中に入れ、外部ファイルを読まない 1 ファイルにする。付けなければ、写真などのラスター画像は HTML の隣の `<デッキ名>.assets/` に置く |
 | `--port N` | `watch --html` のポート。既定は 8000（使用中なら次の空きポート） |
 
-`watch` が監視するのは、デッキ、デッキが読み込んだ画像、テーマファイル、`koma.toml`、フォントのディレクトリ（デッキの隣の `fonts/` と `koma.toml` の `[paths] fonts`）、使ったプラグインとそれに渡したデータファイルです。PDF は保存のたびに上書きされるので、ファイルの変更を検知して読み直すビューワー（Skim、Zathura、Okular、Evince、VS Code など）で開いておくと表示が追従します。`--html` では、ブラウザで開いた HTML がビルドの成功のたびに今のスライドとステップのまま再読み込みされ、エラーがあるときは診断が画面の下に表示されます。
+`watch` が監視するのは、デッキ、デッキが読み込んだ画像、テーマファイル、`mekuru.toml`、フォントのディレクトリ（デッキの隣の `fonts/` と `mekuru.toml` の `[paths] fonts`）、使ったプラグインとそれに渡したデータファイルです。PDF は保存のたびに上書きされるので、ファイルの変更を検知して読み直すビューワー（Skim、Zathura、Okular、Evince、VS Code など）で開いておくと表示が追従します。`--html` では、ブラウザで開いた HTML がビルドの成功のたびに今のスライドとステップのまま再読み込みされ、エラーがあるときは診断が画面の下に表示されます。
 
 出力ファイル名はデッキのファイル名から決まります（`talk.md` → `talk.pdf`、`talk.html`、`talk.layout.json`、`svg/talk-01-0.svg`、`png/talk-01-0.png`）。SVG・PNG のファイル名の末尾はスライド番号とステップ番号です。
 
 エラーが 1 つでもあると、`--force` を付けない限り何も書き出しません。
 
-PNG の出力には `rsvg-convert`（librsvg）が必要です。Nix でインストールした koma では、パッケージに同梱されています。
+PNG の出力には `rsvg-convert`（librsvg）が必要です。Nix でインストールした mekuru では、パッケージに同梱されています。
 
 | 環境変数 | 内容 |
 |:--|:--|
-| `KOMA_FONT_PATH` | フォントを探すディレクトリ。`:` 区切りで複数指定できる |
-| `KOMA_THEME_PATH` | 名前で指定したテーマ（`NAME.toml`）を探すディレクトリ。`:` 区切りで複数指定できる |
-| `KOMA_PLUGIN_PATH` | [プラグイン](#プラグイン)（`NAME.wasm`）を探すディレクトリ。`:` 区切りで複数指定できる |
-| `XDG_CONFIG_HOME` | ユーザーの設定ディレクトリ。koma は `$XDG_CONFIG_HOME/koma`（なければ `~/.config/koma`）を使う |
+| `MEKURU_FONT_PATH` | フォントを探すディレクトリ。`:` 区切りで複数指定できる |
+| `MEKURU_THEME_PATH` | 名前で指定したテーマ（`NAME.toml`）を探すディレクトリ。`:` 区切りで複数指定できる |
+| `MEKURU_PLUGIN_PATH` | [プラグイン](#プラグイン)（`NAME.wasm`）を探すディレクトリ。`:` 区切りで複数指定できる |
+| `XDG_CONFIG_HOME` | ユーザーの設定ディレクトリ。mekuru は `$XDG_CONFIG_HOME/mekuru`（なければ `~/.config/mekuru`）を使う |
 
 ### エディタとの連携
 
-`koma lsp` は言語サーバー（Language Server Protocol）です。標準入出力で話すので、LSP に対応したエディタから使えます。[VS Code 用の拡張機能](../editors/vscode/README.md)はこれに接続しています。
+`mekuru lsp` は言語サーバー（Language Server Protocol）です。標準入出力で話すので、LSP に対応したエディタから使えます。[VS Code 用の拡張機能](../editors/vscode/README.md)はこれに接続しています。
 
 | 機能 | 内容 |
 |:--|:--|
@@ -78,15 +78,15 @@ PNG の出力には `rsvg-convert`（librsvg）が必要です。Nix でイン�
 | 補完 | その位置に書けるもの（下の表） |
 | ヒント（hover） | レイアウト名・コンポーネント名・属性・設定の説明 |
 
-前書きに `koma:` がある Markdown だけに答えます。ほかの Markdown には診断も候補も出しません。位置は UTF-16 で数え、本文は変更のたびに全体を受け取ります。
+前書きに `mekuru:` がある Markdown だけに答えます。ほかの Markdown には診断も候補も出しません。位置は UTF-16 で数え、本文は変更のたびに全体を受け取ります。
 
-`koma complete` は、補完だけを 1 回のコマンドで得るためのものです。LSP を使えない場面向けです。
+`mekuru complete` は、補完だけを 1 回のコマンドで得るためのものです。LSP を使えない場面向けです。
 
 ```sh
-koma complete talk.md --at 12:8 < talk.md
+mekuru complete talk.md --at 12:8 < talk.md
 ```
 
-- デッキの本文は標準入力から読みます。ファイルのパスは、`koma.toml`・プラグイン・画像を探す場所を決めるために使います
+- デッキの本文は標準入力から読みます。ファイルのパスは、`mekuru.toml`・プラグイン・画像を探す場所を決めるために使います
 - `--at` は行と桁です。どちらも 0 から数え、桁は UTF-16 の単位で数えます
 - 出力は `{"replace": N, "items": [{"label", "insert", "detail", "kind"}]}` です。選んだ候補の `insert` で、位置の手前 N 単位（打ちかけの部分）を置き換えます。候補は絞り込まずにすべて返します
 
@@ -96,7 +96,7 @@ koma complete talk.md --at 12:8 < talk.md
 |:--|:--|
 | 前書き | 設定のキー（まだ書いていないもの）、`theme`・`aspect`・`paginate`・`draft` の値 |
 | `--- ` の後ろ | レイアウト名 |
-| `::: ` の後ろ | コンポーネント名。組み込みのものと、`koma.toml` から見つかるプラグインのもの（`chart.bar` など） |
+| `::: ` の後ろ | コンポーネント名。組み込みのものと、`mekuru.toml` から見つかるプラグインのもの（`chart.bar` など） |
 | `:: ` の後ろ | canvas に置くもの（`box`・`text`・`arrow`・`line`） |
 | `{` の中 | その要素が受け取るフラグ（`.step`）と属性（`kind=`）。`kind=`・`align=` の後ろは値 |
 | `![…](` の後ろ | デッキのフォルダにある画像とフォルダ |
@@ -107,7 +107,7 @@ koma complete talk.md --at 12:8 < talk.md
 
 ```md
 ---
-koma: 1
+mekuru: 1
 title: 発表タイトル
 accent: #c8102e
 ---
@@ -126,26 +126,26 @@ accent: #c8102e
 ```
 
 - 先頭の `---` で囲んだ部分がデッキ設定です。1 行目が `---` のときだけ設定として読みます。
-- `koma: 1` は、このファイルが koma のデッキであることと、書かれている記法のバージョンを示します。ない場合は警告になります。
+- `mekuru: 1` は、このファイルが mekuru のデッキであることと、書かれている記法のバージョンを示します。ない場合は警告になります。
 - 設定の後は `---` の行ごとに新しいスライドになります。
 - 設定の直後の `---`（`--- title` など）の前に空のスライドはできません。
 - コードブロックの中の `---` は区切りになりません。
 
 ## デッキ設定
 
-`key: value` の形で書きます。複数のデッキに共通の値は [`koma.toml`](#komatoml) にまとめて書けます。
+`key: value` の形で書きます。複数のデッキに共通の値は [`mekuru.toml`](#mekurutoml) にまとめて書けます。
 
 | キー | 値 | 既定 |
 |:--|:--|:--|
-| `koma` | 記法のバージョン。今は `1` | なし（警告） |
+| `mekuru` | 記法のバージョン。今は `1` | なし（警告） |
 | `theme` | テーマ。`default`・`plain`・`paper`・`dark`・`github`・`lab`、テーマファイルのパス、または[名前で探せる](#テーマを名前で探す)テーマ（[テーマ](#テーマ)） | `default` |
 | `title` | デッキのタイトル（PDF の文書タイトル、HTML の `<title>`） | ファイル名 |
 | `author` | 作者（PDF の作成者、HTML の `<meta name="author">`） | なし |
 | `description` | 説明（PDF の主題、HTML の `<meta name="description">`） | なし |
-| `event` | 発表した場（PDF のキーワード、HTML の `<meta name="koma:event">`） | なし |
-| `draft` | `true` なら下書き。見た目は変わらず、JSON の `draft` と HTML の `<meta name="koma:draft">` に出るので、デッキを公開する仕組みが下書きを外すのに使える | `false` |
+| `event` | 発表した場（PDF のキーワード、HTML の `<meta name="mekuru:event">`） | なし |
+| `draft` | `true` なら下書き。見た目は変わらず、JSON の `draft` と HTML の `<meta name="mekuru:draft">` に出るので、デッキを公開する仕組みが下書きを外すのに使える | `false` |
 | `breaks` | `false` なら、段落の中のソースの改行で行を変えない（[段落](#段落)） | `true` |
-| `date` | 発表日 `YYYY-MM-DD`（PDF の作成日、HTML の `<meta name="koma:date">`） | なし |
+| `date` | 発表日 `YYYY-MM-DD`（PDF の作成日、HTML の `<meta name="mekuru:date">`） | なし |
 | `aspect` | `16:9`（1280×720）または `4:3`（960×720） | `16:9` |
 | `accent` | アクセント色 `#rrggbb` | テーマによる |
 | `bg` | 背景色 | テーマによる |
@@ -180,7 +180,7 @@ accent: #c8102e
 
 ```md
 ---
-koma: 1
+mekuru: 1
 theme: ./styles/talk.toml
 ---
 ```
@@ -195,7 +195,7 @@ base = "lab"
 accent = "#1f5f8b"
 ```
 
-組み込みのテーマも同じ形式のファイルです（リポジトリの `themes/`）。`koma theme lab > talk.toml` で書き出して、書き換えて使うこともできます。書けるキーと既定値は [`themes/default.toml`](../themes/default.toml) にすべて載っています。
+組み込みのテーマも同じ形式のファイルです（リポジトリの `themes/`）。`mekuru theme lab > talk.toml` で書き出して、書き換えて使うこともできます。書けるキーと既定値は [`themes/default.toml`](../themes/default.toml) にすべて載っています。
 
 | 表 | キー |
 |:--|:--|
@@ -211,26 +211,26 @@ accent = "#1f5f8b"
 - 知らないキーや色の書き間違いは、ファイルの行と列を示して報告します
 - デッキ設定（`accent`・`bg`・`fg`・`font-size`・`aspect`・`paginate`・フォント類）は、テーマファイルの値より優先されます
 - `[fonts]` のキーはデッキ設定の `font`・`font-mono`・`font-math`・`font-serif`・`font-regular`・`font-bold` に当たります
-- `koma watch` はテーマファイルとそこで指定したフォントファイルの変更でも再ビルドします
+- `mekuru watch` はテーマファイルとそこで指定したフォントファイルの変更でも再ビルドします
 
 ### テーマを名前で探す
 
 `theme: talk` のようにパスでなく名前で書くと、組み込みのテーマのほかに、次の場所から `talk.toml` を順に探します。
 
-1. `koma.toml` の `[paths] themes` に書いたディレクトリ
-2. `KOMA_THEME_PATH`（Nix の devShell などから渡す）
-3. `~/.config/koma/themes`（`XDG_CONFIG_HOME` があればそちら）
+1. `mekuru.toml` の `[paths] themes` に書いたディレクトリ
+2. `MEKURU_THEME_PATH`（Nix の devShell などから渡す）
+3. `~/.config/mekuru/themes`（`XDG_CONFIG_HOME` があればそちら）
 
 - 先に見つかったものを使います。どのファイルを使ったかはビルドのたびに表示されます
 - 組み込みのテーマと同じ名前のファイルはエラーになります。組み込みのものを元にするなら、別の名前を付けて `base = "lab"` のように書きます
-- `~/.config/koma` にだけあるテーマは、ほかのマシンや CI では見つかりません。リポジトリで共有するテーマは `koma.toml` から指してください
+- `~/.config/mekuru` にだけあるテーマは、ほかのマシンや CI では見つかりません。リポジトリで共有するテーマは `mekuru.toml` から指してください
 
-## koma.toml
+## mekuru.toml
 
-デッキのディレクトリから親へさかのぼって最初に見つかった `koma.toml` を、そのデッキの共通設定として読みます。`slides/20261209/index.md` のようにデッキが並ぶリポジトリでは、根元に 1 つ置けば全部のデッキに効きます。
+デッキのディレクトリから親へさかのぼって最初に見つかった `mekuru.toml` を、そのデッキの共通設定として読みます。`slides/20261209/index.md` のようにデッキが並ぶリポジトリでは、根元に 1 つ置けば全部のデッキに効きます。
 
 ```toml
-# slides/koma.toml
+# slides/mekuru.toml
 [deck]                # デッキ設定の既定値
 theme = "talk"
 aspect = "16:9"
@@ -248,10 +248,10 @@ qr = "vendor/qr-2.1.wasm"
 read = ["data"]
 ```
 
-- `[deck]` には[デッキ設定](#デッキ設定)のキーを書きます。デッキの前書きに同じキーがあれば、前書きが優先されます。`koma`・`title`・`date`・`description`・`event`・`draft` はデッキごとのものなので書けません
-- パス（`[paths]`、`[plugins]`、`font-regular`・`font-bold`、パスで書いた `theme`）は `koma.toml` からの相対パスです
+- `[deck]` には[デッキ設定](#デッキ設定)のキーを書きます。デッキの前書きに同じキーがあれば、前書きが優先されます。`mekuru`・`title`・`date`・`description`・`event`・`draft` はデッキごとのものなので書けません
+- パス（`[paths]`、`[plugins]`、`font-regular`・`font-bold`、パスで書いた `theme`）は `mekuru.toml` からの相対パスです
 - 読むのはいちばん近い 1 つだけで、上の階層のものと重ね合わせはしません
-- 使った `koma.toml` はビルドのたびに表示されます
+- 使った `mekuru.toml` はビルドのたびに表示されます
 - プラグインは `[plugins]` に書かなくても、`[paths] plugins` などに置けば名前で見つかります。`[plugins.NAME]` の表には、ファイル（`file`）と権限（`read`・`clock`・`random`）を書きます（[権限](#権限)）
 
 ## スライドとレイアウト
@@ -349,7 +349,7 @@ fn main() {}
 | `hl` | 強調する行。`|` で区切った段階ごとにステップが 1 つ進む。`3-4` で範囲、`*` で全行 |
 | `size=k` | 文字サイズの倍率 |
 
-色分けする言語：`koma`、`rust`/`rs`、`c`/`cpp`/`h`、`python`/`py`。`koma` は koma の記法そのもので、エディタと同じ区分けで色を付けます。`sh`・`bash`・`nix`・`toml` は `#` 以降をコメントとして色付けします。`md`・`text`・`console` などは色を付けません。
+色分けする言語：`mekuru`、`rust`/`rs`、`c`/`cpp`/`h`、`python`/`py`。`mekuru` は mekuru の記法そのもので、エディタと同じ区分けで色を付けます。`sh`・`bash`・`nix`・`toml` は `#` 以降をコメントとして色付けします。`md`・`text`・`console` などは色を付けません。
 
 ### 画像
 
@@ -592,7 +592,7 @@ y="#a.cy - #b.top + 8"
 組み込みにない部品は、WASM で書いたプラグインから足せます。
 
 ````md
-::: qr {data="https://github.com/petitstrawberry/koma"}
+::: qr {data="https://github.com/petitstrawberry/mekuru"}
 :::
 
 ::: chart.bar
@@ -607,10 +607,10 @@ y="#a.cy - #b.top + 8"
 
 `::: qr` は `qr.wasm` の部品 `qr`、`::: chart.bar` は `chart.wasm` の部品 `bar` です。ファイルは次の順に探します。
 
-1. `koma.toml` の `[plugins]`（名前とファイルの対応）
-2. `koma.toml` の `[paths] plugins`
-3. `KOMA_PLUGIN_PATH`
-4. `~/.config/koma/plugins`（`XDG_CONFIG_HOME` があればそちら）
+1. `mekuru.toml` の `[plugins]`（名前とファイルの対応）
+2. `mekuru.toml` の `[paths] plugins`
+3. `MEKURU_PLUGIN_PATH`
+4. `~/.config/mekuru/plugins`（`XDG_CONFIG_HOME` があればそちら）
 
 - 読み込むのはデッキで使ったプラグインだけです。使ったものはビルドのたびに表示されます
 - 部品が 1 つだけのプラグインは、ファイル名を変えても、`[plugins]` で別の名前を付けても、その名前で使えます（`qrcode = "qr.wasm"` なら `::: qrcode`）
@@ -620,7 +620,7 @@ y="#a.cy - #b.top + 8"
 
 ### 例のプラグイン
 
-リポジトリの `examples/plugins/` に 2 つあります。`koma.toml` の `[paths] plugins` にこのディレクトリを書くか、`.wasm` を `~/.config/koma/plugins` に置くと使えます。
+リポジトリの `examples/plugins/` に 2 つあります。`mekuru.toml` の `[paths] plugins` にこのディレクトリを書くか、`.wasm` を `~/.config/mekuru/plugins` に置くと使えます。
 
 | 部品 | 内容 |
 |:--|:--|
@@ -629,25 +629,25 @@ y="#a.cy - #b.top + 8"
 
 ### プラグインを書く
 
-プラグインは WebAssembly の component で、インターフェースは [`wit/koma-plugin.wit`](../wit/koma-plugin.wit) です。2 つの関数を持ちます。
+プラグインは WebAssembly の component で、インターフェースは [`wit/mekuru-plugin.wit`](../wit/mekuru-plugin.wit) です。2 つの関数を持ちます。
 
 - `components`：提供する部品の名前と、受け付ける属性を返す
 - `render`：属性、中に書いたブロックの文字列、データファイルの中身、テーマの色と文字サイズ、置かれる幅を受け取り、描くものを返す
 
-koma からは関数を 1 つ使えます。
+mekuru からは関数を 1 つ使えます。
 
-- `measure`：文字（インラインの Markdown と文字サイズ）が koma で組むとどれだけの大きさになるかを返す。幅を渡せばその幅で折り返したときの大きさ。スライドと同じフォント・シェーピング・行分割で測るので、返した木を koma が組んだときと一致する
+- `measure`：文字（インラインの Markdown と文字サイズ）が mekuru で組むとどれだけの大きさになるかを返す。幅を渡せばその幅で折り返したときの大きさ。スライドと同じフォント・シェーピング・行分割で測るので、返した木を mekuru が組んだときと一致する
 
-返すのは縦・横の並び、文字（インラインの Markdown）、矩形・楕円、SVG、中に書いたブロック（koma が組んだもの）の木です。koma はこれを組み込みの部品と同じく配置するので、文字はデッキのフォントで描かれ、はみ出しなどの検査も効きます。
+返すのは縦・横の並び、文字（インラインの Markdown）、矩形・楕円、SVG、中に書いたブロック（mekuru が組んだもの）の木です。mekuru はこれを組み込みの部品と同じく配置するので、文字はデッキのフォントで描かれ、はみ出しなどの検査も効きます。
 
-- **幅：** `width` は部品が置かれる場所の幅（px）です。本文なら本文の幅、段組みなら段の幅、callout なら内側の幅です。koma はスライドをいったんプラグインの場所を空けて配置して幅を測り、その幅でプラグインを呼んでから配置し直します（プラグインのあるスライドだけ）。文字の大きさは `measure` で測れます。それでもはみ出せば koma が報告します
-- **データファイル：** 部品が `files` で宣言した属性に書かれたファイルは、koma が読んで中身を渡します。権限は要りません
+- **幅：** `width` は部品が置かれる場所の幅（px）です。本文なら本文の幅、段組みなら段の幅、callout なら内側の幅です。mekuru はスライドをいったんプラグインの場所を空けて配置して幅を測り、その幅でプラグインを呼んでから配置し直します（プラグインのあるスライドだけ）。文字の大きさは `measure` で測れます。それでもはみ出せば mekuru が報告します
+- **データファイル：** 部品が `files` で宣言した属性に書かれたファイルは、mekuru が読んで中身を渡します。権限は要りません
 - **出力：** プラグインが標準出力・標準エラーに書いたものは、部品の位置に表示されます
-- **上限：** 1 回の呼び出しごとに新しく起動し、計算量・メモリ・時間（10 秒）に上限があります。超えたものは打ち切ってエラーにします。打ち切ったプラグインはその場で片付けるので、`koma watch` を続けていても溜まりません
+- **上限：** 1 回の呼び出しごとに新しく起動し、計算量・メモリ・時間（10 秒）に上限があります。超えたものは打ち切ってエラーにします。打ち切ったプラグインはその場で片付けるので、`mekuru watch` を続けていても溜まりません
 
 #### 権限
 
-プラグインは WASI（0.2）を使えますが、何ができるかは `koma.toml` で決めます。書かなければ、計算しかできません。
+プラグインは WASI（0.2）を使えますが、何ができるかは `mekuru.toml` で決めます。書かなければ、計算しかできません。
 
 | 権限 | 既定 | 渡したとき |
 |:--|:--|:--|
@@ -657,7 +657,7 @@ koma からは関数を 1 つ使えます。
 | ネットワーク | 使えない | 渡せない |
 
 ```toml
-# koma.toml
+# mekuru.toml
 [plugins.chart]
 read = ["data"]     # プラグインからは data/sales.csv のように読める
 clock = true
@@ -667,8 +667,8 @@ file = "vendor/chart.wasm"   # 名前で見つからないときだけ
 
 - 既定のままなら、同じデッキからは同じスライドができます。時計や乱数を渡すと、ビルドのたびに変わりえます
 - 渡した権限はビルドのたびに `plugins:` の行に表示されます
-- `read` に書いたディレクトリは `koma watch` の監視対象になります
-- 権限は `koma.toml` でだけ渡せます。デッキの前書きでは渡せません
+- `read` に書いたディレクトリは `mekuru watch` の監視対象になります
+- 権限は `mekuru.toml` でだけ渡せます。デッキの前書きでは渡せません
 
 #### ビルドのしかた
 
@@ -677,9 +677,9 @@ Rust なら `wit-bindgen` で書きます。
 - WASI を使わないなら：`wasm32-unknown-unknown` 向けにビルドし、`wasm-tools component new` で component にします（[`examples/plugins/build.sh`](../examples/plugins/build.sh)）。Nix の開発環境で作れます
 - `std::fs` などを使うなら：`wasm32-wasip2` 向けにビルドすると、そのまま component になります（[`tests/plugins/build.sh`](../tests/plugins/build.sh)）。nixpkgs の Rust にはこのターゲットがないので、rustup などでインストールします
 
-ほかの言語でも、WASI 0.2 の component を作れて `koma-plugin.wit` を実装できれば動くはずですが、試したのは Rust だけです。
+ほかの言語でも、WASI 0.2 の component を作れて `mekuru-plugin.wit` を実装できれば動くはずですが、試したのは Rust だけです。
 
-koma を `cargo build --no-default-features --features embed-fonts` でビルドするとプラグインの機能を含めません（約 19 MB 小さくなります）。
+mekuru を `cargo build --no-default-features --features embed-fonts` でビルドするとプラグインの機能を含めません（約 19 MB 小さくなります）。
 
 ## 数式
 
@@ -722,10 +722,10 @@ LaTeX の数式モードの記法です。文中は `$...$`、独立した行は
 フォントはファミリー名で探します。探す順序は次のとおりです。
 
 1. デッキと同じディレクトリの `fonts/`
-2. `koma.toml` の `[paths] fonts`
-3. `KOMA_FONT_PATH`
+2. `mekuru.toml` の `[paths] fonts`
+3. `MEKURU_FONT_PATH`
 4. システムのフォント
-5. koma に組み込まれたフォント
+5. mekuru に組み込まれたフォント
 
 | 用途 | 設定 | 既定の候補（先頭から順に） | 組み込み |
 |:--|:--|:--|:--|
@@ -748,14 +748,14 @@ LaTeX の数式モードの記法です。文中は `$...$`、独立した行は
 | SVG | ステップごとに 1 ファイル |
 | PNG | SVG を `rsvg-convert` でラスタ化したもの |
 | JSON | 配置結果（各要素の矩形、役割、ソース位置、使ったフォント） |
-| PPTX | PowerPoint のデッキ。PowerPoint の要素で組み、そのまま直せる。段落は 1 つのテキストボックス、リストは箇条書き・番号付きの段落、表は PowerPoint の表、コードは背景つきのテキストボックス、図の箱は文字の入った図形、矢印は矢印つきの線。数式は PowerPoint の数式（数式に対応しないアプリでは koma が描いた形）。koma が決めた改行は段落内の改行として残し、箱には PowerPoint の組み方の違いの分だけ余裕を取るので、行が増えて崩れることはない。フォントは使った文字だけを TrueType にして埋め込む。ステップはクリックで出るアニメーション（リストの項目は段落ごと、コードの `hl` は透明度の変化）、ノートは発表者ノート。同じ `#id` を持つ要素がある次のスライドには変形（Morph）の切り替えを付ける |
+| PPTX | PowerPoint のデッキ。PowerPoint の要素で組み、そのまま直せる。段落は 1 つのテキストボックス、リストは箇条書き・番号付きの段落、表は PowerPoint の表、コードは背景つきのテキストボックス、図の箱は文字の入った図形、矢印は矢印つきの線。数式は PowerPoint の数式（数式に対応しないアプリでは mekuru が描いた形）。mekuru が決めた改行は段落内の改行として残し、箱には PowerPoint の組み方の違いの分だけ余裕を取るので、行が増えて崩れることはない。フォントは使った文字だけを TrueType にして埋め込む。ステップはクリックで出るアニメーション（リストの項目は段落ごと、コードの `hl` は透明度の変化）、ノートは発表者ノート。同じ `#id` を持つ要素がある次のスライドには変形（Morph）の切り替えを付ける |
 
 PPTX の制限：
 
-- koma の検査（はみ出し、重なり、コントラストなど）は、koma が組んだ配置に対するもの。PowerPoint で開いたあとに直した内容は検査できない。PowerPoint は文字を自分で組み直すので、行の長さも koma の PDF と少し違う
-- 段落を直しても、koma が入れた改行は段落内の改行として残る。文を大きく書き換えるときは改行を消す
+- mekuru の検査（はみ出し、重なり、コントラストなど）は、mekuru が組んだ配置に対するもの。PowerPoint で開いたあとに直した内容は検査できない。PowerPoint は文字を自分で組み直すので、行の長さも mekuru の PDF と少し違う
+- 段落を直しても、mekuru が入れた改行は段落内の改行として残る。文を大きく書き換えるときは改行を消す
 - 埋め込むフォントは、デッキで使った文字だけを含む。PowerPoint で新しい文字を足すと、その文字は表示する環境のフォントになる。ライセンスが埋め込みを許さないフォントは埋め込まない
-- 数式は PowerPoint の数式（Cambria Math）で組まれるので、見た目は koma の数式と違う。数式に対応しないアプリ（LibreOffice、Keynote など）は koma が描いた形を表示し、その数式は直せない
+- 数式は PowerPoint の数式（Cambria Math）で組まれるので、見た目は mekuru の数式と違う。数式に対応しないアプリ（LibreOffice、Keynote など）は mekuru が描いた形を表示し、その数式は直せない
 - 対応する要素のないもの（callout の枠、プラグインの絵など）は図形で描き、中の文字は 1 行ずつのテキストボックスになる。コードの `hl` を使ったブロックも、行ごとの透明度を変えるために 1 行ずつのテキストボックスになる
 - 表の行のステップは、PowerPoint の表では行ごとに出せないため、その表は図形と 1 行ずつのテキストボックスで描く
 
@@ -779,7 +779,7 @@ URL の末尾に `#3` や `#3.1`（スライド 3 のステップ 1）を付け�
 | 種類 | 内容 |
 |:--|:--|
 | エラー | 構文の誤り、未知のレイアウト・コンポーネント・属性・設定、存在しない `#id`、位置指定の循環、はみ出し、数式の誤り、未定義・二重定義の参照 |
-| 警告 | 本文がページ番号や参照に重なる、16px 未満の文字、文字と背景のコントラスト不足（WCAG の 4.5:1、大きい文字は 3:1）、canvas 内の要素の重なり、見つからないフォント、引用されない参照、`koma:` の宣言がない |
+| 警告 | 本文がページ番号や参照に重なる、16px 未満の文字、文字と背景のコントラスト不足（WCAG の 4.5:1、大きい文字は 3:1）、canvas 内の要素の重なり、見つからないフォント、引用されない参照、`mekuru:` の宣言がない |
 
 はみ出しは、何 px はみ出したかを示します。高さのはみ出しは、収まらない行（段落の行、リストの項目、コードの行、表の行）を指します。収まっているもの（高さの足りている段組の列、ブロックを閉じる `:::` など）は含めず、間に収まっているものがあればそこで分けて、別々のエラーにします。高さについては、本文が下の余白に少し入るだけならエラーにしません。スライドの下端から 24px より近くまで来たときにエラーになります（既定のテーマでは、下の余白 64px のうち 40px まで使えます）。参照のあるスライドでは、参照が下へ 12px 押し出されるまでです。余白に入った本文がページ番号や参照に重なった場合は、警告を出します。`--strict` を付けると、警告もエラーとして扱います。
 

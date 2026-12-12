@@ -1,13 +1,13 @@
-/// The interface between koma and a plugin: a WASM component that adds
+/// The interface between mekuru and a plugin: a WASM component that adds
 /// components to the deck language (`::: qr`, `::: chart.bar`).
 ///
-/// koma hands a plugin what the deck wrote (attributes, the blocks inside,
+/// mekuru hands a plugin what the deck wrote (attributes, the blocks inside,
 /// data files it named), the theme and the width it is given; the plugin can
-/// ask koma how large a text will be, and answers with a small tree of boxes,
-/// text and SVG, which koma lays out like any other component. It runs under WASI with only what koma.toml grants it:
+/// ask mekuru how large a text will be, and answers with a small tree of boxes,
+/// text and SVG, which mekuru lays out like any other component. It runs under WASI with only what mekuru.toml grants it:
 /// by default no files and no network, a clock standing at the Unix epoch and
 /// randomness that repeats, so the same deck always gives the same slides.
-package koma:plugin@0.1.0;
+package mekuru:plugin@0.1.0;
 
 interface types {
     record rgb { r: u8, g: u8, b: u8 }
@@ -40,7 +40,7 @@ interface types {
     record attr { key: string, value: string }
 
     /// A data file named by an attribute the component declares in `files`.
-    /// koma reads it, relative to the deck, and watches it for changes.
+    /// mekuru reads it, relative to the deck, and watches it for changes.
     record file { key: string, path: string, bytes: list<u8> }
 
     /// One block written inside the component, for the plugin to read.
@@ -105,7 +105,7 @@ interface types {
         /// An SVG document, drawn like an image: scaled to the room, its
         /// aspect kept. It may not refer to files.
         svg(string),
-        /// Blocks written inside the component, by index, laid out by koma
+        /// Blocks written inside the component, by index, laid out by mekuru
         /// one under another. Each block can be placed once.
         blocks(list<u32>),
     }
@@ -149,7 +149,7 @@ interface types {
 world plugin {
     use types.{component, input, tree, text, extent};
 
-    /// The size `t` takes when koma sets it, wrapped to `width` if given:
+    /// The size `t` takes when mekuru sets it, wrapped to `width` if given:
     /// the same fonts, shaping and line breaking as the slide itself.
     import measure: func(t: text, width: option<f32>) -> result<extent, string>;
 

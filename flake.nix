@@ -1,5 +1,5 @@
 {
-  description = "koma: a slide compiler";
+  description = "mekuru: a slide compiler";
 
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
 
@@ -12,7 +12,7 @@
     {
       packages = forAll (pkgs:
         let
-          koma = pkgs.rustPlatform.buildRustPackage {
+          mekuru = pkgs.rustPlatform.buildRustPackage {
             pname = manifest.name;
             version = manifest.version;
             src = pkgs.lib.cleanSource ./.;
@@ -20,20 +20,20 @@
             nativeBuildInputs = [ pkgs.makeWrapper ];
             # PNG output shells out to rsvg-convert.
             postInstall = ''
-              wrapProgram $out/bin/koma --prefix PATH : ${pkgs.lib.makeBinPath [ pkgs.librsvg ]}
+              wrapProgram $out/bin/mekuru --prefix PATH : ${pkgs.lib.makeBinPath [ pkgs.librsvg ]}
             '';
             meta = {
-              mainProgram = "koma";
+              mainProgram = "mekuru";
               license = with pkgs.lib.licenses; [ mit asl20 ];
             };
           };
         in
-        { default = koma; koma = koma; });
+        { default = mekuru; mekuru = mekuru; });
 
       apps = forAll (pkgs: {
         default = {
           type = "app";
-          program = "${self.packages.${pkgs.stdenv.hostPlatform.system}.default}/bin/koma";
+          program = "${self.packages.${pkgs.stdenv.hostPlatform.system}.default}/bin/mekuru";
         };
       });
 

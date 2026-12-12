@@ -1,23 +1,23 @@
-# koma
+# mekuru
 
 Slide compiler.
 
 Markdown で書いたスライドを PDF・HTML・PNG・PPTX などに出力します。
 
-[![koma で作ったスライドの例](docs/images/tour.png)](docs/tour.pdf)
+[![mekuru で作ったスライドの例](docs/images/tour.png)](docs/tour.pdf)
 
 機能の紹介スライド: [PDF](docs/tour.pdf)（ソースは [`examples/tour.md`](examples/tour.md)。Marp・Slidev・Typst との違いもここにあります）
 
 - 実行ファイル 1 つで動きます。ビルドにも発表にも Node.js やブラウザのエンジン（Chromium）は要りません
-- PDF は koma が直接書き出します。HTML はそのフォルダごと置けば発表できるページで、写真などの画像は隣の `<デッキ名>.assets/` に置きます（`--embed` なら画像も中に入れた 1 ファイル）
-- 書くのは Markdown です。koma を持っていない人にも、ソースがそのまま読めます
-- 数式は LaTeX 記法で書き、koma が OpenType MATH フォントで組みます
+- PDF は mekuru が直接書き出します。HTML はそのフォルダごと置けば発表できるページで、写真などの画像は隣の `<デッキ名>.assets/` に置きます（`--embed` なら画像も中に入れた 1 ファイル）
+- 書くのは Markdown です。mekuru を持っていない人にも、ソースがそのまま読めます
+- 数式は LaTeX 記法で書き、mekuru が OpenType MATH フォントで組みます
 - はみ出し・図の要素の重なり・未知の属性・文字のコントラスト不足などを、ソースの位置を示して報告します
 - 参照にラベルを付けると番号が自動で振られ、スライドの下に内容が並びます
 - コードの行強調、段階表示（ステップ）、図（canvas）、callout、段組み、画像の回り込み、日本語の行分割・約物の詰め・和欧間のアキ
 - テーマは `default`・`plain`・`paper`・`dark`・`github`・`lab` の 6 つ（`theme: github` のように指定）。TOML のファイルで自分のテーマも作れます
-- `koma.toml` で、ディレクトリ以下のデッキに共通のテーマや設定を指定できます
-- WASM のプラグインで部品を足せます（`::: qr`、`::: chart.bar` など）。ファイルや時計などは `koma.toml` で渡したものだけ使えます
+- `mekuru.toml` で、ディレクトリ以下のデッキに共通のテーマや設定を指定できます
+- WASM のプラグインで部品を足せます（`::: qr`、`::: chart.bar` など）。ファイルや時計などは `mekuru.toml` で渡したものだけ使えます
 - フォントを内蔵しているので、どの環境でも同じ見た目になります
 
 ## 試す
@@ -25,8 +25,8 @@ Markdown で書いたスライドを PDF・HTML・PNG・PPTX などに出力し�
 Nix があれば、インストールせずに試せます。
 
 ```sh
-nix run github:petitstrawberry/koma -- new talk.md
-nix run github:petitstrawberry/koma -- watch talk.md --html
+nix run github:petitstrawberry/mekuru -- new talk.md
+nix run github:petitstrawberry/mekuru -- watch talk.md --html
 ```
 
 ブラウザが開きます。`talk.md` を編集して保存すると表示が変わります。
@@ -36,7 +36,7 @@ nix run github:petitstrawberry/koma -- watch talk.md --html
 Cargo の場合（Rust 1.97 以降）:
 
 ```sh
-cargo install --git https://github.com/petitstrawberry/koma
+cargo install --git https://github.com/petitstrawberry/mekuru
 ```
 
 Nix の場合は、この flake の `packages.default` を普段の方法（`nix profile`、home-manager、NixOS の設定など）でインストールしてください。Nix 版には PNG の書き出しに使う `rsvg-convert` が同梱されています。Cargo でインストールした場合は、librsvg を別にインストールしてください。
@@ -44,17 +44,17 @@ Nix の場合は、この flake の `packages.default` を普段の方法（`nix
 ## Quick Start
 
 ```sh
-koma new talk.md            # 新しいデッキを作る（--theme github などでテーマを指定）
-koma theme lab > talk.toml  # 組み込みのテーマを書き出す（theme: ./talk.toml で使う）
-koma watch talk.md --pdf    # PDF をビューワーで開き、保存するたびに作り直す
-koma watch talk.md --html   # ブラウザで開き、保存するたびに更新する
+mekuru new talk.md            # 新しいデッキを作る（--theme github などでテーマを指定）
+mekuru theme lab > talk.toml  # 組み込みのテーマを書き出す（theme: ./talk.toml で使う）
+mekuru watch talk.md --pdf    # PDF をビューワーで開き、保存するたびに作り直す
+mekuru watch talk.md --html   # ブラウザで開き、保存するたびに更新する
 ```
 
-`koma new` が書き出すファイルです。
+`mekuru new` が書き出すファイルです。
 
 ```md
 ---
-koma: 1
+mekuru: 1
 title: talk
 theme: default
 ---
@@ -76,10 +76,10 @@ theme: default
 できあがったら書き出します。
 
 ```sh
-koma build talk.md          # talk.md と同じフォルダに talk.pdf, talk.html, talk.layout.json
-koma build talk.md --png    # png/talk-01-0.png, ...
-koma build talk.md --pptx   # talk.pptx（PowerPoint の段落・箇条書き・表・数式で組む。ステップはアニメーション）
-koma check talk.md          # 診断だけを表示
+mekuru build talk.md          # talk.md と同じフォルダに talk.pdf, talk.html, talk.layout.json
+mekuru build talk.md --png    # png/talk-01-0.png, ...
+mekuru build talk.md --pptx   # talk.pptx（PowerPoint の段落・箇条書き・表・数式で組む。ステップはアニメーション）
+mekuru check talk.md          # 診断だけを表示
 ```
 
 HTML は発表用のページです（写真などの画像は隣の `<デッキ名>.assets/`、`--embed` で 1 ファイル）。→ キーやクリックで進み、N キーで発表者ノートを表示します。
@@ -88,7 +88,7 @@ HTML は発表用のページです（写真などの画像は隣の `<デッキ
 
 - [`docs/tour.pdf`](docs/tour.pdf): 機能を 1 スライドずつ紹介するサンプルです。ソースは [`examples/tour.md`](examples/tour.md) です。
 - [`docs/reference.md`](docs/reference.md): 書き方と設定の一覧です。
-- [`editors/vscode/`](editors/vscode/): VS Code 用の拡張機能です。koma の記法の色付けに加えて、補完・ヒント・エラー表示を行います（`koma lsp` に接続します）。
+- [`editors/vscode/`](editors/vscode/): VS Code 用の拡張機能です。mekuru の記法の色付けに加えて、補完・ヒント・エラー表示を行います（`mekuru lsp` に接続します）。
 
 ## 構成
 
@@ -105,8 +105,8 @@ Markdown → Semantic IR (sem.rs) → view tree (view.rs) → Layout IR (lir.rs)
 | `parse.rs` | Markdown の解析、ステップと参照番号の割り当て |
 | `theme.rs` | レイアウトとコンポーネント |
 | `theme_file.rs` / `themes/` | テーマファイル（TOML）の読み込みと、組み込みのテーマ |
-| `project.rs` | `koma.toml` の探索と、テーマ・プラグインを名前で探す場所 |
-| `plugin.rs` / `wit/` | WASM のプラグインの読み込みと実行。インターフェースは `wit/koma-plugin.wit` |
+| `project.rs` | `mekuru.toml` の探索と、テーマ・プラグインを名前で探す場所 |
+| `plugin.rs` / `wit/` | WASM のプラグインの読み込みと実行。インターフェースは `wit/mekuru-plugin.wit` |
 | `text.rs` | フォント、シェーピング、行分割 |
 | `math/` | 数式の解析と組版 |
 | `layout.rs` | 大きさと位置の決定 |

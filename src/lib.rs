@@ -1,15 +1,15 @@
-//! koma — a compiler for fixed-canvas, step-animated documents (slides).
+//! mekuru — a compiler for fixed-canvas, step-animated documents (slides).
 //!
 //!   source ──parse──▶ Semantic IR ──theme──▶ view tree ──layout──▶ Layout IR ──▶ PDF / HTML / SVG / JSON / PPTX
 //!
 //! The library compiles a deck into bytes and strings; it writes no files and
 //! reads nothing from the environment. A [`Session`] keeps the fonts and the
 //! compiled plugins from one build to the next, for callers that build the
-//! same deck again and again (`koma watch`, an editor).
+//! same deck again and again (`mekuru watch`, an editor).
 //!
 //! ```no_run
-//! let mut session = koma::Session::new(koma::Search::default());
-//! let out = session.compile(std::path::Path::new("talk.md"), &koma::Options { formats: vec![koma::Format::Pdf], ..Default::default() });
+//! let mut session = mekuru::Session::new(mekuru::Search::default());
+//! let out = session.compile(std::path::Path::new("talk.md"), &mekuru::Options { formats: vec![mekuru::Format::Pdf], ..Default::default() });
 //! eprint!("{}", out.report(false));
 //! if let Some(pdf) = &out.pdf {
 //!     std::fs::write("talk.pdf", pdf).unwrap();
@@ -138,7 +138,7 @@ pub struct Output {
     /// False when the deck could not be read or its fonts loaded, so nothing
     /// was laid out.
     pub ran: bool,
-    /// Files the build read (the deck, koma.toml, themes, images, fonts,
+    /// Files the build read (the deck, mekuru.toml, themes, images, fonts,
     /// plugins and their data), to rebuild when one changes.
     pub inputs: Vec<PathBuf>,
     src: Option<SourceFile>,
@@ -171,7 +171,7 @@ impl Output {
             .collect()
     }
 
-    /// The diagnostics as koma prints them, with source lines, and the
+    /// The diagnostics as mekuru prints them, with source lines, and the
     /// summary line.
     pub fn report(&self, color: bool) -> String {
         let body = match &self.src {
@@ -248,7 +248,7 @@ impl Session {
     }
 
     /// What can be typed at byte `offset` of `text`, the text of the deck at
-    /// `deck_path`, and a few words on what is written there, if koma knows it.
+    /// `deck_path`, and a few words on what is written there, if mekuru knows it.
     pub fn hover(&mut self, text: &str, offset: usize, deck_path: &Path) -> Option<complete::Hover> {
         let base_dir = deck_path.parent().map(Path::to_path_buf).unwrap_or_default();
         let project = project::load(&base_dir, &self.search).unwrap_or_default();
@@ -259,7 +259,7 @@ impl Session {
     }
 
     /// Compiles `text` as the deck at `deck_path`: for an editor, whose text
-    /// is not the file's yet. Everything else (koma.toml, images, plugins)
+    /// is not the file's yet. Everything else (mekuru.toml, images, plugins)
     /// is found from the path, as for a file.
     pub fn compile_text(&mut self, deck_path: &Path, text: String, opts: &Options) -> Output {
         let mut inputs = vec![deck_path.to_path_buf()];
@@ -496,13 +496,13 @@ mod tests {
     #[cfg(feature = "plugins")]
     #[test]
     fn a_session_reuses_what_it_loaded() {
-        let root = std::env::temp_dir().join(format!("koma-session-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("mekuru-session-{}", std::process::id()));
         std::fs::create_dir_all(root.join("plugins")).unwrap();
         let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/plugins");
         std::fs::copy(examples.join("qr.wasm"), root.join("plugins/qr.wasm")).unwrap();
-        std::fs::write(root.join("koma.toml"), "[paths]\nplugins = [\"plugins\"]\n").unwrap();
+        std::fs::write(root.join("mekuru.toml"), "[paths]\nplugins = [\"plugins\"]\n").unwrap();
         let deck = root.join("d.md");
-        std::fs::write(&deck, "---\nkoma: 1\n---\n\n## a\n\n::: qr {data=x}\n:::\n\n- broken {nope=1}\n").unwrap();
+        std::fs::write(&deck, "---\nmekuru: 1\n---\n\n## a\n\n::: qr {data=x}\n:::\n\n- broken {nope=1}\n").unwrap();
         let mut s = Session::new(Search::default());
         let opts = Options { formats: vec![Format::Svg], ..Default::default() };
 
@@ -512,7 +512,7 @@ mod tests {
         let again = s.compile(&deck, &opts);
         assert_eq!(s.plugin_compiles(), 1, "the second build reuses the compiled plugin");
         // Asking what can be typed uses the same compiled plugin, and leaves it for the next build.
-        let text = "---\nkoma: 1\n---\n\n::: q";
+        let text = "---\nmekuru: 1\n---\n\n::: q";
         assert!(s.complete(text, text.len(), &deck).items.iter().any(|i| i.label == "qr"));
         s.compile(&deck, &opts);
         assert_eq!(s.plugin_compiles(), 1, "completion and builds share the compiled plugin");
@@ -543,7 +543,7 @@ mod tests {
     /// with a colour in every theme, also one written before it existed.
     #[test]
     fn draft_and_danger() {
-        let root = std::env::temp_dir().join(format!("koma-draft-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("mekuru-draft-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
         std::fs::write(root.join("old.toml"), "base = \"default\"\n[colors]\ncallout = [\"#111111\", \"#222222\", \"#333333\"]\n").unwrap();
@@ -551,18 +551,18 @@ mod tests {
         let opts = Options { formats: vec![Format::Json, Format::Html], ..Default::default() };
         for theme in theme::THEMES.iter().copied().chain(["old.toml"]) {
             let deck = root.join("d.md");
-            std::fs::write(&deck, format!("---\nkoma: 1\ntheme: {theme}\ndraft: true\n---\n\n## a\n\n::: callout {{kind=danger}}\n危険\n:::\n")).unwrap();
+            std::fs::write(&deck, format!("---\nmekuru: 1\ntheme: {theme}\ndraft: true\n---\n\n## a\n\n::: callout {{kind=danger}}\n危険\n:::\n")).unwrap();
             let out = s.compile(&deck, &opts);
             assert_eq!(out.errors, 0, "{theme}: {}", out.report(false));
             assert!(out.json.as_deref().unwrap().contains("\"draft\":true") || out.json.as_deref().unwrap().contains("\"draft\": true"), "{theme}");
-            assert!(out.html.as_deref().unwrap().contains("<meta name=\"koma:draft\" content=\"true\">"), "{theme}");
+            assert!(out.html.as_deref().unwrap().contains("<meta name=\"mekuru:draft\" content=\"true\">"), "{theme}");
         }
         let deck = root.join("e.md");
-        std::fs::write(&deck, "---\nkoma: 1\ndraft: maybe\n---\n\n## a\n").unwrap();
+        std::fs::write(&deck, "---\nmekuru: 1\ndraft: maybe\n---\n\n## a\n").unwrap();
         assert_eq!(s.compile(&deck, &opts).errors, 1);
-        std::fs::write(&deck, "---\nkoma: 1\n---\n\n## a\n").unwrap();
+        std::fs::write(&deck, "---\nmekuru: 1\n---\n\n## a\n").unwrap();
         let out = s.compile(&deck, &opts);
-        assert!(!out.html.as_deref().unwrap().contains("koma:draft"), "not a draft unless it says so");
+        assert!(!out.html.as_deref().unwrap().contains("mekuru:draft"), "not a draft unless it says so");
         std::fs::remove_dir_all(&root).unwrap();
     }
 
@@ -571,7 +571,7 @@ mod tests {
     /// warnings errors.
     #[test]
     fn the_bottom_margin_gives_a_little() {
-        let root = std::env::temp_dir().join(format!("koma-margin-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("mekuru-margin-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
         // A theme whose text reaches under the page number.
@@ -580,7 +580,7 @@ mod tests {
         let deck = root.join("d.md");
         let mut build = |head: &str, items: usize, last: &str, strict: bool| {
             let list: String = (1..items).map(|i| format!("- 項目 {i}\n")).collect();
-            std::fs::write(&deck, format!("---\nkoma: 1\n{head}---\n\n## 見出し\n\n{list}- {last}\n")).unwrap();
+            std::fs::write(&deck, format!("---\nmekuru: 1\n{head}---\n\n## 見出し\n\n{list}- {last}\n")).unwrap();
             let out = s.compile(&deck, &Options { strict, ..Default::default() });
             (out.errors, out.warnings, out.report(false))
         };
@@ -606,14 +606,14 @@ mod tests {
     /// `breaks: false`; two spaces at the end always do.
     #[test]
     fn source_lines_break_where_they_end() {
-        let root = std::env::temp_dir().join(format!("koma-breaks-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("mekuru-breaks-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
         let deck = root.join("d.md");
         let mut s = Session::new(Search::default());
         // The lines of text a body gives: the height of its text, in lines of one.
         let mut height = |head: &str, body: &str| {
-            std::fs::write(&deck, format!("---\nkoma: 1\n{head}---\n\n{body}\n")).unwrap();
+            std::fs::write(&deck, format!("---\nmekuru: 1\n{head}---\n\n{body}\n")).unwrap();
             let out = s.compile(&deck, &Options { formats: vec![Format::Json], ..Default::default() });
             assert_eq!((out.errors, out.warnings), (0, 0), "{}", out.report(false));
             let v: serde_json::Value = serde_json::from_str(out.json.as_deref().unwrap()).unwrap();
@@ -640,13 +640,13 @@ mod tests {
     /// the top of the block it is in.
     #[test]
     fn too_tall_points_at_what_does_not_fit() {
-        let root = std::env::temp_dir().join(format!("koma-tall-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("mekuru-tall-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
         let deck = root.join("d.md");
         let mut s = Session::new(Search::default());
         let mut at = |body: String| {
-            std::fs::write(&deck, format!("---\nkoma: 1\n---\n\n## 見出し\n\n{body}")).unwrap();
+            std::fs::write(&deck, format!("---\nmekuru: 1\n---\n\n## 見出し\n\n{body}")).unwrap();
             let out = s.compile(&deck, &Options::default());
             let d = out.diagnostics().into_iter().find(|d| d.severity == Severity::Error).expect("an error");
             assert!(d.message.contains("too tall"), "{}", d.message);
@@ -675,12 +675,12 @@ mod tests {
     /// fit is marked.
     #[test]
     fn too_tall_marks_only_what_does_not_fit() {
-        let root = std::env::temp_dir().join(format!("koma-tall-cols-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("mekuru-tall-cols-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
         let deck = root.join("d.md");
         let left: String = (1..=13).map(|i| format!("- 左{i}\n")).collect();
-        let text = format!("---\nkoma: 1\n---\n\n## 見出し\n\n::: columns\n::: col\n{left}:::\n::: col\n右\n:::\n:::\n\nあと\n");
+        let text = format!("---\nmekuru: 1\n---\n\n## 見出し\n\n::: columns\n::: col\n{left}:::\n::: col\n右\n:::\n:::\n\nあと\n");
         std::fs::write(&deck, &text).unwrap();
         let out = Session::new(Search::default()).compile(&deck, &Options::default());
         let marked: Vec<&str> = out
@@ -701,12 +701,12 @@ mod tests {
     /// into the slide's edge is marked all the same.
     #[test]
     fn too_tall_under_a_header_band() {
-        let root = std::env::temp_dir().join(format!("koma-tall-band-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("mekuru-tall-band-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
         let deck = root.join("d.md");
         let body: String = (1..=12).map(|i| format!("段落{i}\n\n")).collect();
-        let text = format!("---\nkoma: 1\ntheme: lab\n---\n\n## 見出し\n\n{body}最後\n");
+        let text = format!("---\nmekuru: 1\ntheme: lab\n---\n\n## 見出し\n\n{body}最後\n");
         std::fs::write(&deck, &text).unwrap();
         let out = Session::new(Search::default()).compile(&deck, &Options::default());
         let errors: Vec<_> = out.diagnostics().into_iter().filter(|d| d.severity == Severity::Error).collect();
@@ -720,7 +720,7 @@ mod tests {
     /// front matter. Not in code.
     #[test]
     fn comments_are_not_part_of_the_deck() {
-        let root = std::env::temp_dir().join(format!("koma-comments-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("mekuru-comments-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
         let deck = root.join("d.md");
@@ -731,7 +731,7 @@ mod tests {
             (out.slides, out.errors, out.json.clone().unwrap_or_default(), out.report(false))
         };
         let (slides, errors, json, report) = build(
-            "---\nkoma: 1\n# title: 消した題\ntitle: 題\n---\n\n## 見出し\n\n<!-- 一行 -->\n\n本文 <!-- 途中 --> 続き\n\n- 項目A\n<!-- - 消した項目 -->\n- 項目B\n\n`<!-- コード -->`\n\n<!--\n---\n\n## 消したスライド\n-->\n\n---\n\n## 二枚目\n",
+            "---\nmekuru: 1\n# title: 消した題\ntitle: 題\n---\n\n## 見出し\n\n<!-- 一行 -->\n\n本文 <!-- 途中 --> 続き\n\n- 項目A\n<!-- - 消した項目 -->\n- 項目B\n\n`<!-- コード -->`\n\n<!--\n---\n\n## 消したスライド\n-->\n\n---\n\n## 二枚目\n",
         );
         assert_eq!((slides, errors), (2, 0), "{report}");
         for gone in ["一行", "途中", "消した"] {
@@ -740,7 +740,7 @@ mod tests {
         assert!(json.contains("本文 続き") && json.contains("<!-- コード -->") && json.contains("\"title\": \"題\""), "{json}");
         // The two items are one list still.
         assert_eq!(json.matches("\"role\": \"list\"").count(), 1, "{json}");
-        let (_, errors, _, report) = build("---\nkoma: 1\n---\n\n## 見出し\n\n<!--\n閉じていない\n");
+        let (_, errors, _, report) = build("---\nmekuru: 1\n---\n\n## 見出し\n\n<!--\n閉じていない\n");
         assert!(errors == 1 && report.contains("never closed"), "{report}");
         std::fs::remove_dir_all(&root).unwrap();
     }
@@ -749,14 +749,14 @@ mod tests {
     /// image's edge, and only where it is asked for.
     #[test]
     fn an_image_may_have_a_border() {
-        let root = std::env::temp_dir().join(format!("koma-border-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("mekuru-border-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
         std::fs::write(root.join("a.svg"), "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"40\" height=\"20\"><rect width=\"40\" height=\"20\"/></svg>").unwrap();
         let deck = root.join("d.md");
         let mut s = Session::new(Search::default());
         let mut build = |attrs: &str| {
-            std::fs::write(&deck, format!("---\nkoma: 1\ntheme: lab\n---\n\n## 見出し\n\n![図](a.svg){{{attrs}}}\n")).unwrap();
+            std::fs::write(&deck, format!("---\nmekuru: 1\ntheme: lab\n---\n\n## 見出し\n\n![図](a.svg){{{attrs}}}\n")).unwrap();
             let out = s.compile(&deck, &Options { formats: vec![Format::Svg], ..Default::default() });
             (out.errors, out.svg.first().map(|f| f.svg.clone()).unwrap_or_default(), out.report(false))
         };
@@ -778,11 +778,11 @@ mod tests {
     /// click, the notes as notes, shared ids named for Morph.
     #[test]
     fn a_deck_becomes_a_powerpoint() {
-        let root = std::env::temp_dir().join(format!("koma-pptx-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("mekuru-pptx-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
         let deck = root.join("d.md");
-        std::fs::write(&deck, "---\nkoma: 1\ntitle: 題 & co\n---\n\n## 見出し {#h}\n\n- 一つ目\n- 二つ目 {.step}\n\n文中の $x^2$ も\n\n::: notes\n話すこと\n:::\n\n---\n\n## 次 {#h}\n\n| a | b |\n|--|--|\n| 1 | 2 |\n").unwrap();
+        std::fs::write(&deck, "---\nmekuru: 1\ntitle: 題 & co\n---\n\n## 見出し {#h}\n\n- 一つ目\n- 二つ目 {.step}\n\n文中の $x^2$ も\n\n::: notes\n話すこと\n:::\n\n---\n\n## 次 {#h}\n\n| a | b |\n|--|--|\n| 1 | 2 |\n").unwrap();
         let out = Session::new(Search::default()).compile(&deck, &Options { formats: vec![Format::Pptx], ..Default::default() });
         assert_eq!(out.errors, 0, "{}", out.report(false));
         let zip = out.pptx.expect("a pptx");
@@ -796,7 +796,7 @@ mod tests {
         // item with a step is built on its click.
         assert!(s1.contains("<a:t>一つ目</a:t>") && s1.contains("<a:t>二つ目</a:t>") && s1.matches("<a:buChar").count() == 2, "{s1}");
         assert!(s1.contains("presetClass=\"entr\"") && s1.contains("<p:pRg st=\"1\" end=\"1\"/>") && s1.contains("build=\"p\""), "{s1}");
-        // A formula is an equation in its paragraph, koma's drawing for readers without them.
+        // A formula is an equation in its paragraph, mekuru's drawing for readers without them.
         assert!(s1.contains("<a14:m><m:oMath") && s1.contains("<mc:Fallback>") && s1.contains("<a:custGeom>"), "{s1}");
         assert!(get("ppt/slides/slide2.xml").contains("<a:tbl>"));
         // The fonts go along, as TrueType wrapped for PowerPoint.

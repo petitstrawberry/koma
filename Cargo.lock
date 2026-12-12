@@ -834,31 +834,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
 
 [[package]]
-name = "koma"
-version = "0.1.0"
-dependencies = [
- "base64 0.23.1",
- "crc32fast",
- "flate2",
- "image-webp",
- "imagesize 0.15.0",
- "krilla",
- "krilla-svg",
- "png",
- "resvg",
- "rustybuzz",
- "serde",
- "serde_json",
- "tokio",
- "toml",
- "unicode-linebreak",
- "unicode-width",
- "usvg",
- "wasmtime",
- "wasmtime-wasi",
-]
-
-[[package]]
 name = "krilla"
 version = "0.8.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -955,6 +930,31 @@ name = "mach2"
 version = "0.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "dae608c151f68243f2b000364e1f7b186d9c29845f7d2d85bd31b9ad77ad552b"
+
+[[package]]
+name = "mekuru"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "crc32fast",
+ "flate2",
+ "image-webp",
+ "imagesize 0.15.0",
+ "krilla",
+ "krilla-svg",
+ "png",
+ "resvg",
+ "rustybuzz",
+ "serde",
+ "serde_json",
+ "tokio",
+ "toml",
+ "unicode-linebreak",
+ "unicode-width",
+ "usvg",
+ "wasmtime",
+ "wasmtime-wasi",
+]
 
 [[package]]
 name = "memchr"

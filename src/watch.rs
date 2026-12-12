@@ -1,12 +1,12 @@
-//! `koma watch`: rebuild whenever an input changes, and open the result once.
+//! `mekuru watch`: rebuild whenever an input changes, and open the result once.
 //! `--pdf` (the default) opens the PDF in the system viewer; `--html` serves
 //! the output directory over HTTP and opens the page. The served HTML polls
-//! `/__koma/status` and reloads itself after a successful build, keeping its
+//! `/__mekuru/status` and reloads itself after a successful build, keeping its
 //! slide and step (the URL hash); a failed build shows the diagnostics over
 //! the page instead.
 
 use crate::{Args, compile_in};
-use koma::{Search, Session, stamps};
+use mekuru::{Search, Session, stamps};
 use std::io::{BufRead, BufReader, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
@@ -22,7 +22,7 @@ document.body.appendChild(box);
 let v=null;
 async function poll(){
   try{
-    const s=await (await fetch('/__koma/status',{cache:'no-store'})).json();
+    const s=await (await fetch('/__mekuru/status',{cache:'no-store'})).json();
     if(v!==null&&s.v!==v&&s.ok){location.reload();return;}
     v=s.v; box.textContent=s.log; box.style.display=s.ok?'none':'block';
   }catch(e){}
@@ -137,7 +137,7 @@ fn serve(mut conn: TcpStream, status: &Mutex<Status>, dir: &Path, stem: &str) ->
     BufReader::new(conn.try_clone()?).read_line(&mut line)?;
     let path = line.split_whitespace().nth(1).unwrap_or("/");
     let path = path.split(['?', '#']).next().unwrap_or("/");
-    if path == "/__koma/status" {
+    if path == "/__mekuru/status" {
         let body = {
             let s = status.lock().unwrap();
             serde_json::json!({ "v": s.version, "ok": s.ok, "log": s.log }).to_string()

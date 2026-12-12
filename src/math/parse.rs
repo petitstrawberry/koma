@@ -1,4 +1,4 @@
-//! The LaTeX math subset koma reads, into a small tree.
+//! The LaTeX math subset mekuru reads, into a small tree.
 
 use super::symbols::{self, Class, Variant};
 use crate::base::Color;

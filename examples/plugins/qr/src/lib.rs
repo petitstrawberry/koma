@@ -1,9 +1,9 @@
 //! `::: qr {data="https://example.com"}`: a QR code, drawn as SVG in the
 //! deck's text colour.
 
-wit_bindgen::generate!({ path: "../../../wit/koma-plugin.wit", world: "plugin" });
+wit_bindgen::generate!({ path: "../../../wit/mekuru-plugin.wit", world: "plugin" });
 
-use koma::plugin::types::*;
+use mekuru::plugin::types::*;
 
 struct Qr;
 

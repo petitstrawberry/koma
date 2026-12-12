@@ -1,9 +1,9 @@
 {
-  "scopeName": "markdown.koma.injection",
-  "injectionSelector": "L:text.html.markdown - (comment, meta.attributes.koma, meta.separator.slide.koma, meta.container.koma, meta.item.koma, meta.embedded.block.frontmatter, markup.fenced_code.block.markdown, markup.raw.block.markdown, markup.inline.raw.string.markdown, markup.math.block.markdown, markup.math.inline.markdown)",
+  "scopeName": "markdown.mekuru.injection",
+  "injectionSelector": "L:text.html.markdown - (comment, meta.attributes.mekuru, meta.separator.slide.mekuru, meta.container.mekuru, meta.item.mekuru, meta.embedded.block.frontmatter, markup.fenced_code.block.markdown, markup.raw.block.markdown, markup.inline.raw.string.markdown, markup.math.block.markdown, markup.math.inline.markdown)",
   "patterns": [
     {
-      "include": "#fenced-koma"
+      "include": "#fenced-mekuru"
     },
     {
       "include": "#slide"
@@ -25,10 +25,10 @@
     }
   ],
   "repository": {
-    "fenced-koma": {
-      "comment": "A ```koma block holds a deck: coloured as one, Markdown and koma both, as a ```rust block is coloured as Rust.",
-      "begin": "(^|\\G)(\\s*)(`{3,}|~{3,})\\s*(koma)((\\s+|\\{)[^`]*)?$",
-      "name": "markup.fenced_code.block.koma",
+    "fenced-mekuru": {
+      "comment": "A ```mekuru block holds a deck: coloured as one, Markdown and mekuru both, as a ```rust block is coloured as Rust.",
+      "begin": "(^|\\G)(\\s*)(`{3,}|~{3,})\\s*(mekuru)((\\s+|\\{)[^`]*)?$",
+      "name": "markup.fenced_code.block.mekuru",
       "end": "(^|\\G)(\\2|\\s{0,3})(\\3)\\s*$",
       "beginCaptures": {
         "3": {
@@ -50,7 +50,7 @@
         {
           "begin": "(^|\\G)(\\s*)(.*)",
           "while": "(^|\\G)(?!\\s*([`~]{3,})\\s*$)",
-          "contentName": "meta.embedded.block.koma",
+          "contentName": "meta.embedded.block.mekuru",
           "patterns": [
             {
               "include": "text.html.markdown"
@@ -60,17 +60,17 @@
       ]
     },
     "slide": {
-      "name": "meta.separator.slide.koma",
+      "name": "meta.separator.slide.mekuru",
       "match": "^(---)[ \\t]+(?:([A-Za-z][\\w-]*))?[ \\t]*(\\{.*\\})?[ \\t]*$",
       "captures": {
         "1": {
           "name": "meta.separator.markdown"
         },
         "2": {
-          "name": "keyword.control.layout.koma"
+          "name": "keyword.control.layout.mekuru"
         },
         "3": {
-          "name": "meta.attributes.koma",
+          "name": "meta.attributes.mekuru",
           "patterns": [
             {
               "include": "#attribute-body"
@@ -80,20 +80,20 @@
       }
     },
     "container": {
-      "name": "meta.container.koma",
+      "name": "meta.container.mekuru",
       "match": "^[ \\t]*(:{3,})[ \\t]*(?:((?:columns|col|left|right|callout|stack|fit|canvas|notes)(?![\\w.-]))|([A-Za-z][\\w-]*(?:\\.[\\w-]+)?))?[ \\t]*(\\{.*\\})?[ \\t]*$",
       "captures": {
         "1": {
-          "name": "punctuation.definition.container.koma keyword.control.container.koma"
+          "name": "punctuation.definition.container.mekuru keyword.control.container.mekuru"
         },
         "2": {
-          "name": "entity.name.type.component.koma"
+          "name": "entity.name.type.component.mekuru"
         },
         "3": {
-          "name": "entity.name.type.component.koma"
+          "name": "entity.name.type.component.mekuru"
         },
         "4": {
-          "name": "meta.attributes.koma",
+          "name": "meta.attributes.mekuru",
           "patterns": [
             {
               "include": "#attribute-body"
@@ -103,20 +103,20 @@
       }
     },
     "span": {
-      "name": "meta.span.koma",
+      "name": "meta.span.mekuru",
       "begin": "(\\[)(?!\\^)(?=[^\\]\\n]*\\]\\{)",
       "end": "(\\])(\\{[^}\\n]*\\})",
       "beginCaptures": {
         "1": {
-          "name": "punctuation.definition.span.begin.koma"
+          "name": "punctuation.definition.span.begin.mekuru"
         }
       },
       "endCaptures": {
         "1": {
-          "name": "punctuation.definition.span.end.koma"
+          "name": "punctuation.definition.span.end.mekuru"
         },
         "2": {
-          "name": "meta.attributes.koma",
+          "name": "meta.attributes.mekuru",
           "patterns": [
             {
               "include": "#attribute-body"
@@ -124,7 +124,7 @@
           ]
         }
       },
-      "contentName": "markup.other.span.koma"
+      "contentName": "markup.other.span.mekuru"
     },
     "trailing-attributes": {
       "patterns": [
@@ -132,7 +132,7 @@
           "match": "(?<=\\))(\\{[#.\\w][^}\\n]*\\})",
           "captures": {
             "1": {
-              "name": "meta.attributes.koma",
+              "name": "meta.attributes.mekuru",
               "patterns": [
                 {
                   "include": "#attribute-body"
@@ -145,7 +145,7 @@
           "match": "(?:(?<=\\s)|^)(\\{[#.\\w][^}\\n]*\\})(?=[ \\t]*$)",
           "captures": {
             "1": {
-              "name": "meta.attributes.koma",
+              "name": "meta.attributes.mekuru",
               "patterns": [
                 {
                   "include": "#attribute-body"
@@ -160,42 +160,42 @@
       "patterns": [
         {
           "match": "[{}]",
-          "name": "punctuation.definition.attributes.koma punctuation.section.embedded.koma"
+          "name": "punctuation.definition.attributes.mekuru punctuation.section.embedded.mekuru"
         },
         {
           "match": "#[^\\s}=]+",
-          "name": "entity.name.tag.id.koma"
+          "name": "entity.name.tag.id.mekuru"
         },
         {
           "match": "\\.[^\\s}=]+",
-          "name": "entity.other.attribute-name.class.koma"
+          "name": "entity.other.attribute-name.class.mekuru"
         },
         {
           "match": "([^\\s}=\"]+)(=)(\"[^\"]*\"|[^\\s}]*)",
           "captures": {
             "1": {
-              "name": "entity.other.attribute-name.koma"
+              "name": "entity.other.attribute-name.mekuru"
             },
             "2": {
-              "name": "punctuation.separator.key-value.koma keyword.operator.assignment.koma"
+              "name": "punctuation.separator.key-value.mekuru keyword.operator.assignment.mekuru"
             },
             "3": {
               "patterns": [
                 {
                   "match": "\"[^\"]*\"",
-                  "name": "string.other.value.koma"
+                  "name": "string.other.value.mekuru"
                 },
                 {
                   "match": "#[0-9A-Fa-f]{3,8}\\b",
-                  "name": "constant.other.color.koma"
+                  "name": "constant.other.color.mekuru"
                 },
                 {
                   "match": "-?\\d+(?:\\.\\d+)?\\b",
-                  "name": "constant.numeric.koma"
+                  "name": "constant.numeric.mekuru"
                 },
                 {
                   "match": "[^\\s}]+",
-                  "name": "string.other.value.koma"
+                  "name": "string.other.value.mekuru"
                 }
               ]
             }
@@ -204,20 +204,20 @@
       ]
     },
     "item": {
-      "name": "meta.item.koma",
+      "name": "meta.item.mekuru",
       "match": "^[ \\t]*(::)[ \\t]+(?:((?:box|text|arrow|line)(?![\\w.-]))|([A-Za-z][\\w.-]*))[ \\t]*(\\{(?:\"[^\"]*\"|[^}\"])*\\})?",
       "captures": {
         "1": {
-          "name": "punctuation.definition.container.koma keyword.control.container.koma"
+          "name": "punctuation.definition.container.mekuru keyword.control.container.mekuru"
         },
         "2": {
-          "name": "entity.name.type.component.koma"
+          "name": "entity.name.type.component.mekuru"
         },
         "3": {
-          "name": "entity.name.type.component.koma"
+          "name": "entity.name.type.component.mekuru"
         },
         "4": {
-          "name": "meta.attributes.koma",
+          "name": "meta.attributes.mekuru",
           "patterns": [
             {
               "include": "#attribute-body"
@@ -228,7 +228,7 @@
     },
     "reference": {
       "match": "\\[\\^[^\\]\\s]+\\]",
-      "name": "constant.other.reference.koma"
+      "name": "constant.other.reference.mekuru"
     }
   }
 }

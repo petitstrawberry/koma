@@ -1,11 +1,11 @@
-//! The `koma` command: build, check, watch and start decks. The compiler
+//! The `mekuru` command: build, check, watch and start decks. The compiler
 //! itself is the library (`lib.rs`); this file reads arguments, writes the
 //! outputs it returns and prints its report.
 
 mod lsp;
 mod watch;
 
-use koma::{Format, Options, Search, Session, out_svg, project, source, theme, theme_file};
+use mekuru::{Format, Options, Search, Session, out_svg, project, source, theme, theme_file};
 use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -37,12 +37,12 @@ const FORMATS: &[&str] = &["pdf", "html", "svg", "png", "json", "pptx"];
 
 fn usage() -> ExitCode {
     eprintln!(
-        "usage: koma <build|check|watch> <deck.md> [-o DIR] [--pdf] [--html] [--svg] [--png] [--json] [--pptx] [--handout] [--force] [--strict] [--embed]\n\
-       koma watch <deck.md> [--pdf] [--html] [--port N]\n\
-       koma new <deck.md> [--theme NAME]\n\
-       koma theme [NAME]\n\
-       koma lsp\n\
-       koma complete <deck.md> --at LINE:COLUMN\n\n\
+        "usage: mekuru <build|check|watch> <deck.md> [-o DIR] [--pdf] [--html] [--svg] [--png] [--json] [--pptx] [--handout] [--force] [--strict] [--embed]\n\
+       mekuru watch <deck.md> [--pdf] [--html] [--port N]\n\
+       mekuru new <deck.md> [--theme NAME]\n\
+       mekuru theme [NAME]\n\
+       mekuru lsp\n\
+       mekuru complete <deck.md> --at LINE:COLUMN\n\n\
          new     write a new deck to start from\n\
          theme   list the built-in themes, or print one as TOML to start your own from\n\
          build   compile the deck (default outputs: pdf, html, json)\n\
@@ -109,13 +109,13 @@ fn main() -> ExitCode {
     }
 }
 
-/// The deck `koma new` writes: short enough to keep as it is or replace.
-/// Without a theme the deck takes the one its `koma.toml` names, or the default.
+/// The deck `mekuru new` writes: short enough to keep as it is or replace.
+/// Without a theme the deck takes the one its `mekuru.toml` names, or the default.
 fn template(title: &str, theme: Option<&str>) -> String {
     let theme = theme.map(|t| format!("theme: {t}\n")).unwrap_or_default();
     format!(
         "---\n\
-         koma: {}\n\
+         mekuru: {}\n\
          title: {title}\n\
          {theme}\
          ---\n\
@@ -134,14 +134,14 @@ fn template(title: &str, theme: Option<&str>) -> String {
          - 数式は $E = mc^2$ のように書けます\n\
          \n\
          ::: notes\n\
-         発表者ノート（HTML で N キー）。書き方は https://github.com/petitstrawberry/koma/blob/main/docs/reference.md\n\
+         発表者ノート（HTML で N キー）。書き方は https://github.com/petitstrawberry/mekuru/blob/main/docs/reference.md\n\
          :::\n",
-        theme::KOMA_SYNTAX
+        theme::MEKURU_SYNTAX
     )
 }
 
-/// `koma theme`: the built-in themes, or one of them as a file.
-/// `koma theme`: the themes a deck here can name, or one of them as a file.
+/// `mekuru theme`: the built-in themes, or one of them as a file.
+/// `mekuru theme`: the themes a deck here can name, or one of them as a file.
 fn theme_cmd(name: Option<&str>) -> ExitCode {
     let project = match project::load(Path::new("."), &Search::from_env()) {
         Ok(p) => p,
@@ -160,7 +160,7 @@ fn theme_cmd(name: Option<&str>) -> ExitCode {
             let text = std::fs::read_to_string(p).unwrap_or_default();
             println!("{n:10} {}  ({})", about(&text), p.display());
         }
-        eprintln!("\nkoma theme NAME > my.toml writes one out; then theme: ./my.toml in the deck");
+        eprintln!("\nmekuru theme NAME > my.toml writes one out; then theme: ./my.toml in the deck");
         return ExitCode::SUCCESS;
     };
     if let Some((_, text)) = theme_file::BUILTIN.iter().find(|(n, _)| *n == name) {
@@ -185,7 +185,7 @@ fn theme_cmd(name: Option<&str>) -> ExitCode {
     ExitCode::from(1)
 }
 
-/// `koma complete deck.md --at LINE:COLUMN`, the text on standard input:
+/// `mekuru complete deck.md --at LINE:COLUMN`, the text on standard input:
 /// prints `{"replace": N, "items": [...]}`, where the chosen item's `insert`
 /// replaces the N UTF-16 units before the place.
 fn complete_cmd(args: &[String]) -> ExitCode {
@@ -238,7 +238,7 @@ fn new_deck(args: &Args) -> ExitCode {
     let mut file = match file {
         Ok(f) => f,
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-            eprintln!("error: {} already exists; koma new never overwrites a file", path.display());
+            eprintln!("error: {} already exists; mekuru new never overwrites a file", path.display());
             return ExitCode::from(1);
         }
         Err(e) => {
@@ -250,7 +250,7 @@ fn new_deck(args: &Args) -> ExitCode {
         eprintln!("error: cannot write {}: {e}", path.display());
         return ExitCode::from(1);
     }
-    eprintln!("wrote {}\nnext: koma watch {}", path.display(), path.display());
+    eprintln!("wrote {}\nnext: mekuru watch {}", path.display(), path.display());
     ExitCode::SUCCESS
 }
 
@@ -275,7 +275,7 @@ fn compile(args: &Args, live: bool) -> Outcome {
 }
 
 /// Builds the deck and writes what it asked for (`live`: the HTML reloads
-/// itself under `koma watch`).
+/// itself under `mekuru watch`).
 fn compile_in(session: &mut Session, args: &Args, live: bool) -> Outcome {
     let build = args.cmd != "check";
     let formats: Vec<Format> = if !build {
@@ -322,7 +322,7 @@ fn compile_in(session: &mut Session, args: &Args, live: bool) -> Outcome {
                     }
                     "html" => {
                         if let Some(h) = &out.html {
-                            // The images beside the page, in a folder of koma's own: what
+                            // The images beside the page, in a folder of mekuru's own: what
                             // a build before left there goes.
                             let dir = format!("{stem}.assets");
                             let _ = std::fs::remove_dir_all(out_dir.join(&dir));
@@ -366,7 +366,7 @@ fn compile_in(session: &mut Session, args: &Args, live: bool) -> Outcome {
                                     break;
                                 }
                             } else {
-                                let tmp = std::env::temp_dir().join(format!("koma-{}-{base}.svg", std::process::id()));
+                                let tmp = std::env::temp_dir().join(format!("mekuru-{}-{base}.svg", std::process::id()));
                                 let ok = std::fs::write(&tmp, &fr.svg).is_ok()
                                     && std::process::Command::new("rsvg-convert").arg("-o").arg(dir.join(format!("{base}.png"))).arg(&tmp).status().is_ok_and(|s| s.success());
                                 let _ = std::fs::remove_file(&tmp);
@@ -403,7 +403,7 @@ mod tests {
     /// The template must build cleanly under every theme.
     #[test]
     fn template_builds_without_diagnostics() {
-        let dir = std::env::temp_dir().join(format!("koma-new-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("mekuru-new-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         for th in theme::THEMES {
             let input = dir.join(format!("talk-{th}.md"));
@@ -418,54 +418,54 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// A deck takes the nearest koma.toml's settings and themes, and its own front matter wins.
+    /// A deck takes the nearest mekuru.toml's settings and themes, and its own front matter wins.
     #[test]
-    fn decks_share_a_koma_toml() {
-        let root = std::env::temp_dir().join(format!("koma-shared-{}", std::process::id()));
+    fn decks_share_a_mekuru_toml() {
+        let root = std::env::temp_dir().join(format!("mekuru-shared-{}", std::process::id()));
         let deck_dir = root.join("slides/20261209");
         std::fs::create_dir_all(&deck_dir).unwrap();
         std::fs::create_dir_all(root.join("styles")).unwrap();
-        std::fs::write(root.join("koma.toml"), "[deck]\ntheme = \"talk\"\naspect = \"16:9\"\npaginate = false\nauthor = \"someone\"\n\n[paths]\nthemes = [\"styles\"]\n").unwrap();
+        std::fs::write(root.join("mekuru.toml"), "[deck]\ntheme = \"talk\"\naspect = \"16:9\"\npaginate = false\nauthor = \"someone\"\n\n[paths]\nthemes = [\"styles\"]\n").unwrap();
         std::fs::write(root.join("styles/talk.toml"), "base = \"lab\"\n").unwrap();
         let input = deck_dir.join("index.md");
-        std::fs::write(&input, "---\nkoma: 1\naspect: 4:3\ndate: 2026-12-09\nevent: a meetup\n---\n\n## x\n").unwrap();
+        std::fs::write(&input, "---\nmekuru: 1\naspect: 4:3\ndate: 2026-12-09\nevent: a meetup\n---\n\n## x\n").unwrap();
         let a = Args { cmd: "build".into(), input, out: Some(root.join("out")), formats: vec!["json".into()], handout: false, force: false, strict: false, port: 0, theme: None, embed: false };
         let o = compile(&a, false);
         assert!(o.log.contains("0 error(s), 0 warning(s)"), "{}", o.log);
         assert!(o.log.contains("talk.toml, based on lab (built-in)"), "{}", o.log);
-        assert!(o.inputs.iter().any(|p| p.ends_with("koma.toml")) && o.inputs.iter().any(|p| p.ends_with("styles/talk.toml")));
+        assert!(o.inputs.iter().any(|p| p.ends_with("mekuru.toml")) && o.inputs.iter().any(|p| p.ends_with("styles/talk.toml")));
         let j: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(root.join("out/index.layout.json")).unwrap()).unwrap();
         assert_eq!(j["canvas"]["w"].as_f64(), Some(960.0), "the deck's aspect wins");
-        assert!(!j["slides"][0]["tree"].to_string().contains("\"text\":\"1\""), "koma.toml's paginate = false applies");
+        assert!(!j["slides"][0]["tree"].to_string().contains("\"text\":\"1\""), "mekuru.toml's paginate = false applies");
         assert_eq!((j["author"].as_str(), j["date"].as_str(), j["event"].as_str()), (Some("someone"), Some("2026-12-09"), Some("a meetup")));
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    /// Components from the example plugins: found through koma.toml, run, and
+    /// Components from the example plugins: found through mekuru.toml, run, and
     /// laid out; their files are watched, and a misspelt one is reported.
     #[cfg(feature = "plugins")]
     #[test]
     fn plugins_draw_components() {
-        let root = std::env::temp_dir().join(format!("koma-plugins-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("mekuru-plugins-{}", std::process::id()));
         std::fs::create_dir_all(&root).unwrap();
         let plugins = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/plugins");
-        std::fs::write(root.join("koma.toml"), format!("[paths]\nplugins = [{:?}]\n\n[plugins]\nqrcode = {:?}\n", plugins.display().to_string(), plugins.join("qr.wasm").display().to_string())).unwrap();
+        std::fs::write(root.join("mekuru.toml"), format!("[paths]\nplugins = [{:?}]\n\n[plugins]\nqrcode = {:?}\n", plugins.display().to_string(), plugins.join("qr.wasm").display().to_string())).unwrap();
         std::fs::write(root.join("sales.csv"), "city,sales\nTokyo,120\nOsaka,80\n").unwrap();
         let input = root.join("deck.md");
-        let deck = "---\nkoma: 1\n---\n\n## a\n\n::: qr {data=\"https://example.com\" #code .step}\n:::\n\n::: qrcode {data=x #renamed}\n:::\n\n---\n\n## b\n\n::: chart.bar\n| k | v |\n|--|--|\n| one | 3 |\n| two | 1 |\n\nCaption here\n:::\n\n::: chart.bar {data=sales.csv}\n:::\n\n---\n\n::: columns\n::: col\n::: chart.bar\n| k | v |\n|--|--|\n| a long label | 47 |\n| b | 12 |\n:::\n:::\n::: col\nright\n:::\n:::\n";
+        let deck = "---\nmekuru: 1\n---\n\n## a\n\n::: qr {data=\"https://example.com\" #code .step}\n:::\n\n::: qrcode {data=x #renamed}\n:::\n\n---\n\n## b\n\n::: chart.bar\n| k | v |\n|--|--|\n| one | 3 |\n| two | 1 |\n\nCaption here\n:::\n\n::: chart.bar {data=sales.csv}\n:::\n\n---\n\n::: columns\n::: col\n::: chart.bar\n| k | v |\n|--|--|\n| a long label | 47 |\n| b | 12 |\n:::\n:::\n::: col\nright\n:::\n:::\n";
         std::fs::write(&input, deck).unwrap();
         let a = Args { cmd: "build".into(), input: input.clone(), out: Some(root.join("out")), formats: vec!["json".into()], handout: false, force: false, strict: false, port: 0, theme: None, embed: false };
         let o = compile(&a, false);
         assert!(o.log.contains("0 error(s), 0 warning(s)"), "{}", o.log);
         assert!(o.log.contains("plugins: chart ("), "{}", o.log);
-        for f in ["chart.wasm", "qr.wasm", "sales.csv", "koma.toml"] {
+        for f in ["chart.wasm", "qr.wasm", "sales.csv", "mekuru.toml"] {
             assert!(o.inputs.iter().any(|p| p.ends_with(f)), "{f} is watched");
         }
         let j = std::fs::read_to_string(root.join("out/deck.layout.json")).unwrap();
         for s in ["Caption here", "Tokyo", "one", "\"code\"", "\"renamed\""] {
             assert!(j.contains(s), "{s} in the layout");
         }
-        // Told its column's width and measuring its text with koma, the chart
+        // Told its column's width and measuring its text with mekuru, the chart
         // ends exactly at the column's edge: (1120 - 40) / 2 from x = 80.
         let v: serde_json::Value = serde_json::from_str(&j).unwrap();
         fn find<'v>(n: &'v serde_json::Value, text: &str) -> Option<&'v serde_json::Value> {
@@ -477,19 +477,19 @@ mod tests {
         let r = &find(&v["slides"][2]["tree"], "47").expect("the value 47")["rect"];
         let right = r[0].as_f64().unwrap() + r[2].as_f64().unwrap();
         assert!((right - 620.0).abs() < 0.5, "the chart ends at {right}");
-        std::fs::write(&input, "---\nkoma: 1\n---\n\n::: chrat.bar\n:::\n").unwrap();
+        std::fs::write(&input, "---\nmekuru: 1\n---\n\n::: chrat.bar\n:::\n").unwrap();
         let o = compile(&a, false);
         assert!(o.log.contains("there is no component `chrat.bar`") && o.log.contains("did you mean `chart`"), "{}", o.log);
-        assert!(o.inputs.iter().any(|p| p.ends_with("koma.toml")));
+        assert!(o.inputs.iter().any(|p| p.ends_with("mekuru.toml")));
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    /// A plugin under WASI gets only what koma.toml grants it: files in the
+    /// A plugin under WASI gets only what mekuru.toml grants it: files in the
     /// folders named, the real clock and real randomness; never the network.
     #[cfg(feature = "plugins")]
     #[test]
     fn plugins_get_only_what_is_granted() {
-        let root = std::env::temp_dir().join(format!("koma-grants-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("mekuru-grants-{}", std::process::id()));
         std::fs::create_dir_all(root.join("data")).unwrap();
         std::fs::write(root.join("data/hello.txt"), "hi from data").unwrap();
         let probe = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/plugins/probe.wasm");
@@ -497,8 +497,8 @@ mod tests {
         let a = Args { cmd: "build".into(), input: input.clone(), out: Some(root.join("out")), formats: vec!["json".into()], handout: false, force: true, strict: false, port: 0, theme: None, embed: false };
         // What the probe answers for `.flag`, or its error.
         let run = |grants: &str, flag: &str| -> String {
-            std::fs::write(root.join("koma.toml"), format!("[plugins.probe]\nfile = {:?}\n{grants}", probe.display().to_string())).unwrap();
-            std::fs::write(&input, format!("---\nkoma: 1\n---\n\n::: probe {{.{flag}}}\n:::\n")).unwrap();
+            std::fs::write(root.join("mekuru.toml"), format!("[plugins.probe]\nfile = {:?}\n{grants}", probe.display().to_string())).unwrap();
+            std::fs::write(&input, format!("---\nmekuru: 1\n---\n\n::: probe {{.{flag}}}\n:::\n")).unwrap();
             let _ = std::fs::remove_dir_all(root.join("out"));
             let o = compile(&a, false);
             assert!(o.log.contains(&format!("probe: flags [\"{flag}\"]")), "its printing is shown: {}", o.log);
@@ -540,10 +540,10 @@ mod tests {
     /// A floated figure narrows the blocks beside it and only those.
     #[test]
     fn blocks_flow_around_a_float() {
-        let dir = std::env::temp_dir().join(format!("koma-float-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("mekuru-float-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::copy(Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/bench.png"), dir.join("b.png")).unwrap();
-        let deck = "---\nkoma: 1\n---\n\n## 回り込み\n\n![](b.png){.right width=0.4}\n\n- 画像の横にある項目は、全幅なら一行に収まる長さでも折り返す\n\n```rust\nlet a_line_of_code_that_is_much_too_wide_for_the_room_beside = 1;\n```\n\n後ろの段落\n";
+        let deck = "---\nmekuru: 1\n---\n\n## 回り込み\n\n![](b.png){.right width=0.4}\n\n- 画像の横にある項目は、全幅なら一行に収まる長さでも折り返す\n\n```rust\nlet a_line_of_code_that_is_much_too_wide_for_the_room_beside = 1;\n```\n\n後ろの段落\n";
         let input = dir.join("f.md");
         std::fs::write(&input, deck).unwrap();
         let a = Args { cmd: "build".into(), input, out: Some(dir.join("out")), formats: vec!["json".into()], handout: false, force: false, strict: false, port: 0, theme: None, embed: false };

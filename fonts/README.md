@@ -1,6 +1,6 @@
 # Built-in fonts
 
-Compiled into koma (the `embed-fonts` feature) and used when the system has
+Compiled into mekuru (the `embed-fonts` feature) and used when the system has
 nothing better. All are redistributed unmodified.
 
 | File | Font | Licence |

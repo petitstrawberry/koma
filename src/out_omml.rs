@@ -1,5 +1,5 @@
 //! Formulas as Office Math (OMML), the equations PowerPoint and Word edit
-//! themselves. The tree is the one koma sets; PowerPoint sets it again in its
+//! themselves. The tree is the one mekuru sets; PowerPoint sets it again in its
 //! own math font, so the look is PowerPoint's.
 
 use crate::base::Color;

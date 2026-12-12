@@ -2,7 +2,7 @@
 //!
 //! The built-in themes are files like any other, embedded in the binary; a deck
 //! may instead name a file of its own (`theme: ./styles/talk.toml`). A theme may
-//! start from another with `base`; without one it starts from koma's defaults.
+//! start from another with `base`; without one it starts from mekuru's defaults.
 
 use crate::base::Color;
 use crate::highlight::Palette;
@@ -410,7 +410,7 @@ mod tests {
 
     #[test]
     fn errors_name_the_place() {
-        let dir = std::env::temp_dir().join(format!("koma-theme-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("mekuru-theme-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let write = |n: &str, s: &str| std::fs::write(dir.join(n), s).unwrap();
         let err = |n: &str| match load(n, &dir, &[], &mut Tokens::default(), &mut Vec::new()) {

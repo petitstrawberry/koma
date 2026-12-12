@@ -1,9 +1,9 @@
 {
-  "koma deck": {
-    "prefix": "koma",
+  "mekuru deck": {
+    "prefix": "mekuru",
     "body": [
       "---",
-      "koma: 1",
+      "mekuru: 1",
       "title: ${1:タイトル}",
       "---",
       "",
@@ -19,7 +19,7 @@
       "",
       "$0"
     ],
-    "description": "A new koma deck"
+    "description": "A new mekuru deck"
   },
   "slide": {
     "prefix": "slide",

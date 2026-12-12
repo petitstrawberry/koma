@@ -1,6 +1,6 @@
 //! A font cut down to the characters a deck uses, as a TrueType font, for a
 //! PPTX to carry. PowerPoint embeds only TrueType outlines, and the Japanese
-//! faces koma uses are CFF: their cubic curves are turned into quadratic
+//! faces mekuru uses are CFF: their cubic curves are turned into quadratic
 //! ones here, finely enough that the difference is below a unit of the em.
 //! The font is wrapped as Embedded OpenType, the form PowerPoint reads.
 

@@ -1,24 +1,24 @@
-//! Settings shared by the decks under one folder (`koma.toml`), and where
+//! Settings shared by the decks under one folder (`mekuru.toml`), and where
 //! named themes are looked for.
 //!
-//! A deck uses the nearest `koma.toml` in its folder or above. Its `[deck]`
+//! A deck uses the nearest `mekuru.toml` in its folder or above. Its `[deck]`
 //! table gives defaults for the deck settings, which the deck's own front
 //! matter overrides. A theme named rather than given by path is looked for in
-//! `[paths] themes`, then `KOMA_THEME_PATH`, then `~/.config/koma/themes`;
+//! `[paths] themes`, then `MEKURU_THEME_PATH`, then `~/.config/mekuru/themes`;
 //! a plugin (`NAME.wasm`) in `[plugins]`, then `[paths] plugins`, then
-//! `KOMA_PLUGIN_PATH`, then `~/.config/koma/plugins`.
+//! `MEKURU_PLUGIN_PATH`, then `~/.config/mekuru/plugins`.
 
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
 
-pub const FILE: &str = "koma.toml";
+pub const FILE: &str = "mekuru.toml";
 
 /// Deck settings that belong to one deck and make no sense shared.
-const PER_DECK: &[&str] = &["koma", "title", "date", "description", "event", "draft"];
+const PER_DECK: &[&str] = &["mekuru", "title", "date", "description", "event", "draft"];
 
 #[derive(Default)]
 pub struct Project {
-    /// The `koma.toml` in use, if any.
+    /// The `mekuru.toml` in use, if any.
     pub file: Option<PathBuf>,
     /// Defaults for the deck settings, as `key`, `value`; font file paths are
     /// already resolved against the file.
@@ -55,13 +55,13 @@ struct Paths {
     plugins: Vec<String>,
 }
 
-/// The nearest `koma.toml` in `dir` or a folder above it.
+/// The nearest `mekuru.toml` in `dir` or a folder above it.
 pub fn find(dir: &Path) -> Option<PathBuf> {
     let start = std::fs::canonicalize(if dir.as_os_str().is_empty() { Path::new(".") } else { dir }).ok()?;
     start.ancestors().map(|d| d.join(FILE)).find(|p| p.is_file())
 }
 
-/// Where to look for named themes, plugins and fonts after what koma.toml
+/// Where to look for named themes, plugins and fonts after what mekuru.toml
 /// says. The CLI fills it from the environment ([`Search::from_env`]); an
 /// app passes its own.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -72,11 +72,11 @@ pub struct Search {
 }
 
 impl Search {
-    /// `KOMA_THEME_PATH`, `KOMA_PLUGIN_PATH`, `KOMA_FONT_PATH`, then the
-    /// user's `~/.config/koma/{themes,plugins}`.
+    /// `MEKURU_THEME_PATH`, `MEKURU_PLUGIN_PATH`, `MEKURU_FONT_PATH`, then the
+    /// user's `~/.config/mekuru/{themes,plugins}`.
     pub fn from_env() -> Search {
         let paths = |var: &str| -> Vec<PathBuf> { std::env::var_os(var).map(|v| std::env::split_paths(&v).filter(|d| !d.as_os_str().is_empty()).collect()).unwrap_or_default() };
-        let mut s = Search { theme_dirs: paths("KOMA_THEME_PATH"), plugin_dirs: paths("KOMA_PLUGIN_PATH"), font_dirs: paths("KOMA_FONT_PATH") };
+        let mut s = Search { theme_dirs: paths("MEKURU_THEME_PATH"), plugin_dirs: paths("MEKURU_PLUGIN_PATH"), font_dirs: paths("MEKURU_FONT_PATH") };
         if let Some(u) = user_dir() {
             s.theme_dirs.push(u.join("themes"));
             s.plugin_dirs.push(u.join("plugins"));
@@ -85,16 +85,16 @@ impl Search {
     }
 }
 
-/// koma's own folder for themes and plugins of this user:
-/// `$XDG_CONFIG_HOME/koma`, else `~/.config/koma`.
+/// mekuru's own folder for themes and plugins of this user:
+/// `$XDG_CONFIG_HOME/mekuru`, else `~/.config/mekuru`.
 pub fn user_dir() -> Option<PathBuf> {
     match std::env::var_os("XDG_CONFIG_HOME").filter(|v| !v.is_empty()) {
-        Some(x) => Some(PathBuf::from(x).join("koma")),
-        None => std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config/koma")),
+        Some(x) => Some(PathBuf::from(x).join("mekuru")),
+        None => std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config/mekuru")),
     }
 }
 
-/// The settings for a deck in `dir`, with `search` after koma.toml's own
+/// The settings for a deck in `dir`, with `search` after mekuru.toml's own
 /// folders. Errors name the file and the line.
 pub fn load(dir: &Path, search: &Search) -> Result<Project, String> {
     let mut p = Project::default();
@@ -177,7 +177,7 @@ mod tests {
 
     #[test]
     fn nearest_file_and_its_paths() {
-        let root = std::env::temp_dir().join(format!("koma-project-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("mekuru-project-{}", std::process::id()));
         let deck = root.join("slides/20261209");
         std::fs::create_dir_all(&deck).unwrap();
         std::fs::write(
@@ -216,7 +216,7 @@ mod tests {
         assert!(err("[plugins.x]\nread = [\"nope\"]\n").contains("not a folder"));
         assert!(err("[plugins.x]\nclock = \"yes\"\n").contains("true or false"));
         std::fs::write(root.join(FILE), "[pahts]\n").unwrap();
-        assert!(load(&deck, &Search::default()).err().unwrap().contains("koma.toml:1:"));
+        assert!(load(&deck, &Search::default()).err().unwrap().contains("mekuru.toml:1:"));
         let _ = std::fs::remove_dir_all(&root);
     }
 }

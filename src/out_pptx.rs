@@ -1,21 +1,21 @@
 //! PowerPoint backend: a deck to open, present and keep editing in PowerPoint
 //! (or Keynote, LibreOffice, Google Slides), built from PowerPoint's own
-//! elements and looking as close to koma's as they allow.
+//! elements and looking as close to mekuru's as they allow.
 //!
 //! A paragraph is one text box, a list one text box of bulleted or numbered
 //! paragraphs, a table a PowerPoint table, a code block a filled text box, a
 //! box of a diagram a shape with its label inside, an arrow a line with its
 //! heads. Formulas are PowerPoint equations inside their paragraphs; readers
-//! without them get koma's drawing. Pictures are pictures (SVG with a PNG
+//! without them get mekuru's drawing. Pictures are pictures (SVG with a PNG
 //! beside it), notes are notes.
 //!
 //! The fonts are embedded, cut down to the characters the deck uses and
 //! turned into TrueType, which is what PowerPoint embeds.
 //!
 //! PowerPoint sets the text again, a little differently. So that nothing
-//! falls apart, koma's line breaks stay in as breaks within the paragraph,
-//! every line has koma's height, and each box has room beyond koma's width
-//! for a line PowerPoint sets wider: no line wraps where koma did not, and
+//! falls apart, mekuru's line breaks stay in as breaks within the paragraph,
+//! every line has mekuru's height, and each box has room beyond mekuru's width
+//! for a line PowerPoint sets wider: no line wraps where mekuru did not, and
 //! nothing below moves. What has no element of its own (a callout's box,
 //! a plugin's drawing) is drawn with shapes, its text in boxes a line each.
 //!
@@ -147,7 +147,7 @@ pub fn pptx(deck: &LDeck, fonts: &Fonts, diags: &mut Diags) -> Result<Vec<u8>, S
             rels_doc("<Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" Target=\"ppt/presentation.xml\"/><Relationship Id=\"rId2\" Type=\"http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties\" Target=\"docProps/core.xml\"/><Relationship Id=\"rId3\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/extended-properties\" Target=\"docProps/app.xml\"/>").into_bytes(),
         ),
         ("docProps/core.xml".into(), core(deck).into_bytes()),
-        ("docProps/app.xml".into(), format!("{XML}<Properties xmlns=\"http://schemas.openxmlformats.org/officeDocument/2006/extended-properties\"><Application>koma</Application><Slides>{count}</Slides><Notes>{count}</Notes></Properties>").into_bytes()),
+        ("docProps/app.xml".into(), format!("{XML}<Properties xmlns=\"http://schemas.openxmlformats.org/officeDocument/2006/extended-properties\"><Application>mekuru</Application><Slides>{count}</Slides><Notes>{count}</Notes></Properties>").into_bytes()),
     ];
     let mut prels = String::from("<Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideMaster\" Target=\"slideMasters/slideMaster1.xml\"/><Relationship Id=\"rId2\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/notesMaster\" Target=\"notesMasters/notesMaster1.xml\"/><Relationship Id=\"rId3\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/theme\" Target=\"theme/theme1.xml\"/><Relationship Id=\"rId4\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/presProps\" Target=\"presProps.xml\"/><Relationship Id=\"rId5\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/viewProps\" Target=\"viewProps.xml\"/><Relationship Id=\"rId6\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/tableStyles\" Target=\"tableStyles.xml\"/>");
     prels.push_str(&font_rels);
@@ -539,7 +539,7 @@ impl SlideWriter<'_> {
     }
 
     /// `<a:hlinkClick>` to `url`, in the colour of the text it is on, as
-    /// koma draws links, not the theme's link colour.
+    /// mekuru draws links, not the theme's link colour.
     fn hlink(&mut self, url: &str) -> String {
         let id = match self.links.iter().find(|(_, u)| u == url) {
             Some((id, _)) => id.clone(),
@@ -944,12 +944,12 @@ fn theme(sans: &str) -> String {
     let fill = "<a:solidFill><a:schemeClr val=\"phClr\"/></a:solidFill>";
     let ln = |w: u32| format!("<a:ln w=\"{w}\" cap=\"flat\" cmpd=\"sng\" algn=\"ctr\"><a:solidFill><a:schemeClr val=\"phClr\"/></a:solidFill><a:prstDash val=\"solid\"/><a:miter lim=\"800000\"/></a:ln>");
     format!(
-        "{XML}<a:theme xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\" name=\"koma\"><a:themeElements>\
-<a:clrScheme name=\"koma\"><a:dk1><a:srgbClr val=\"000000\"/></a:dk1><a:lt1><a:srgbClr val=\"FFFFFF\"/></a:lt1><a:dk2><a:srgbClr val=\"44546A\"/></a:dk2><a:lt2><a:srgbClr val=\"E7E6E6\"/></a:lt2>\
+        "{XML}<a:theme xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\" name=\"mekuru\"><a:themeElements>\
+<a:clrScheme name=\"mekuru\"><a:dk1><a:srgbClr val=\"000000\"/></a:dk1><a:lt1><a:srgbClr val=\"FFFFFF\"/></a:lt1><a:dk2><a:srgbClr val=\"44546A\"/></a:dk2><a:lt2><a:srgbClr val=\"E7E6E6\"/></a:lt2>\
 <a:accent1><a:srgbClr val=\"4472C4\"/></a:accent1><a:accent2><a:srgbClr val=\"ED7D31\"/></a:accent2><a:accent3><a:srgbClr val=\"A5A5A5\"/></a:accent3><a:accent4><a:srgbClr val=\"FFC000\"/></a:accent4><a:accent5><a:srgbClr val=\"5B9BD5\"/></a:accent5><a:accent6><a:srgbClr val=\"70AD47\"/></a:accent6>\
 <a:hlink><a:srgbClr val=\"0563C1\"/></a:hlink><a:folHlink><a:srgbClr val=\"954F72\"/></a:folHlink></a:clrScheme>\
-<a:fontScheme name=\"koma\"><a:majorFont><a:latin typeface=\"{f}\"/><a:ea typeface=\"{f}\"/><a:cs typeface=\"\"/></a:majorFont><a:minorFont><a:latin typeface=\"{f}\"/><a:ea typeface=\"{f}\"/><a:cs typeface=\"\"/></a:minorFont></a:fontScheme>\
-<a:fmtScheme name=\"koma\"><a:fillStyleLst>{fill}{fill}{fill}</a:fillStyleLst><a:lnStyleLst>{}{}{}</a:lnStyleLst>\
+<a:fontScheme name=\"mekuru\"><a:majorFont><a:latin typeface=\"{f}\"/><a:ea typeface=\"{f}\"/><a:cs typeface=\"\"/></a:majorFont><a:minorFont><a:latin typeface=\"{f}\"/><a:ea typeface=\"{f}\"/><a:cs typeface=\"\"/></a:minorFont></a:fontScheme>\
+<a:fmtScheme name=\"mekuru\"><a:fillStyleLst>{fill}{fill}{fill}</a:fillStyleLst><a:lnStyleLst>{}{}{}</a:lnStyleLst>\
 <a:effectStyleLst><a:effectStyle><a:effectLst/></a:effectStyle><a:effectStyle><a:effectLst/></a:effectStyle><a:effectStyle><a:effectLst/></a:effectStyle></a:effectStyleLst>\
 <a:bgFillStyleLst>{fill}{fill}{fill}</a:bgFillStyleLst></a:fmtScheme></a:themeElements><a:objectDefaults/><a:extraClrSchemeLst/></a:theme>",
         ln(6350),
@@ -1014,9 +1014,9 @@ fn zip(files: &[(String, Vec<u8>)]) -> std::io::Result<Vec<u8>> {
 
 // ------------------------------------------------------------ native shapes
 
-/// Room a paragraph's box gets beyond the width koma set it in: PowerPoint
+/// Room a paragraph's box gets beyond the width mekuru set it in: PowerPoint
 /// sets the text again, a little wider at times (it does not tighten
-/// Japanese punctuation as koma does), and a line it cannot fit would wrap
+/// Japanese punctuation as mekuru does), and a line it cannot fit would wrap
 /// and push the next ones down.
 fn slack(w: f32, size: f32) -> f32 {
     (w * 0.12).max(size * 2.0)
@@ -1081,7 +1081,7 @@ impl SlideWriter<'_> {
         }
     }
 
-    /// The runs of one paragraph: koma's lines, with a soft break between
+    /// The runs of one paragraph: mekuru's lines, with a soft break between
     /// them so PowerPoint keeps them.
     fn runs(&mut self, lp: &LPara) -> String {
         let mut s = String::new();
@@ -1107,7 +1107,7 @@ impl SlideWriter<'_> {
     }
 
     /// Note the characters of `text` set in `font`, each under the font
-    /// that has it, as koma falls back.
+    /// that has it, as mekuru falls back.
     fn uses(&mut self, font: crate::text::FontId, text: &str) {
         for c in text.chars().filter(|c| !c.is_control()) {
             let chain = crate::text::fallbacks(font);
@@ -1134,7 +1134,7 @@ impl SlideWriter<'_> {
         }
         let hl = st.bg.map(|c| format!("<a:highlight><a:srgbClr val=\"{}\"/></a:highlight>", hex(c))).unwrap_or_default();
         let face = esc(&fe.name);
-        // Japanese in code is set in the text face, as koma sets it.
+        // Japanese in code is set in the text face, as mekuru sets it.
         let ea = match st.font {
             FontId::Mono => esc(&self.fonts.get(FontId::Sans).name),
             FontId::MonoBold => esc(&self.fonts.get(FontId::SansBold).name),
@@ -1152,7 +1152,7 @@ impl SlideWriter<'_> {
         format!("<a:r>{}<a:t>{}</a:t></a:r>", self.rpr(st), esc(text))
     }
 
-    /// `<a:pPr>` for an exactly spaced paragraph: koma's line height.
+    /// `<a:pPr>` for an exactly spaced paragraph: mekuru's line height.
     fn ppr(lp: &LPara, extra: &str, inner: &str) -> String {
         let h = lp.lines.first().map_or(20.0, |l| l.height);
         format!("<a:pPr algn=\"{}\"{extra}><a:lnSpc><a:spcPts val=\"{}\"/></a:lnSpc>{inner}</a:pPr>", algn(lp.align), pts(h))
@@ -1167,7 +1167,7 @@ impl SlideWriter<'_> {
     }
 
     /// How far below the top of its first line PowerPoint draws the first
-    /// baseline, against koma's: what the box's top inset must make up.
+    /// baseline, against mekuru's: what the box's top inset must make up.
     fn first_shift(&self, lp: &LPara) -> f32 {
         let Some(l) = lp.lines.first() else { return 0.0 };
         (l.baseline - l.top) - ppt_baseline(l.height)
@@ -1189,7 +1189,7 @@ impl SlideWriter<'_> {
     }
 
     /// What readers without PowerPoint's equations draw instead: the node as
-    /// koma drew it, under the same id.
+    /// mekuru drew it, under the same id.
     fn fallback(&mut self, n: &LNode, id: u32, name: &str, alt: Option<&str>) -> String {
         let mut inner = String::new();
         let mut b = Bounds::NONE;

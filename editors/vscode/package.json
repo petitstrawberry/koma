@@ -1,13 +1,13 @@
 {
-  "name": "koma",
-  "displayName": "koma",
-  "description": "Highlighting, snippets, completion, hints and diagnostics for koma slide decks, from koma's own language server",
+  "name": "mekuru",
+  "displayName": "mekuru",
+  "description": "Highlighting, snippets, completion, hints and diagnostics for mekuru slide decks, from mekuru's own language server",
   "version": "0.4.2",
   "publisher": "petitstrawberry",
   "license": "MIT OR Apache-2.0",
   "repository": {
     "type": "git",
-    "url": "https://github.com/petitstrawberry/koma"
+    "url": "https://github.com/petitstrawberry/mekuru"
   },
   "engines": {
     "vscode": "^1.82.0"
@@ -23,8 +23,8 @@
   "contributes": {
     "grammars": [
       {
-        "scopeName": "markdown.koma.injection",
-        "path": "./syntaxes/koma.injection.json",
+        "scopeName": "markdown.mekuru.injection",
+        "path": "./syntaxes/mekuru.injection.json",
         "injectTo": [
           "text.html.markdown"
         ]
@@ -33,77 +33,77 @@
     "snippets": [
       {
         "language": "markdown",
-        "path": "./snippets/koma.json"
+        "path": "./snippets/mekuru.json"
       }
     ],
     "configuration": {
-      "title": "koma",
+      "title": "mekuru",
       "properties": {
-        "koma.path": {
+        "mekuru.path": {
           "type": "string",
-          "default": "koma",
+          "default": "mekuru",
           "scope": "machine-overridable",
-          "markdownDescription": "The `koma` command; the extension runs `koma lsp`. A name on `PATH` or a full path."
+          "markdownDescription": "The `mekuru` command; the extension runs `mekuru lsp`. A name on `PATH` or a full path."
         }
       }
     },
     "commands": [
       {
-        "command": "koma.restart",
-        "title": "koma: Restart Language Server"
+        "command": "mekuru.restart",
+        "title": "mekuru: Restart Language Server"
       }
     ],
     "semanticTokenTypes": [
       {
-        "id": "komaLayout",
+        "id": "mekuruLayout",
         "description": "The layout named on a slide break"
       },
       {
-        "id": "komaFence",
+        "id": "mekuruFence",
         "description": "The ::: of a block and the :: of a canvas item"
       },
       {
-        "id": "komaComponent",
+        "id": "mekuruComponent",
         "description": "A built-in component"
       },
       {
-        "id": "komaPlugin",
+        "id": "mekuruPlugin",
         "description": "A plugin's component"
       },
       {
-        "id": "komaBrace",
+        "id": "mekuruBrace",
         "description": "The braces of attributes"
       },
       {
-        "id": "komaId",
+        "id": "mekuruId",
         "description": "#id in attributes"
       },
       {
-        "id": "komaFlag",
+        "id": "mekuruFlag",
         "description": ".flag in attributes"
       },
       {
-        "id": "komaKey",
+        "id": "mekuruKey",
         "description": "The key of key=value"
       },
       {
-        "id": "komaEquals",
+        "id": "mekuruEquals",
         "description": "The = of key=value"
       },
       {
-        "id": "komaValue",
+        "id": "mekuruValue",
         "description": "A value"
       },
       {
-        "id": "komaNumber",
+        "id": "mekuruNumber",
         "description": "A number"
       },
       {
-        "id": "komaColor",
+        "id": "mekuruColor",
         "description": "A colour"
       },
       {
-        "id": "komaReference",
+        "id": "mekuruReference",
         "description": "A reference, [^label]"
       }
     ],
@@ -111,44 +111,44 @@
       {
         "language": "markdown",
         "scopes": {
-          "komaLayout": [
-            "keyword.control.layout.koma"
+          "mekuruLayout": [
+            "keyword.control.layout.mekuru"
           ],
-          "komaFence": [
-            "keyword.control.container.koma"
+          "mekuruFence": [
+            "keyword.control.container.mekuru"
           ],
-          "komaComponent": [
-            "entity.name.type.component.koma"
+          "mekuruComponent": [
+            "entity.name.type.component.mekuru"
           ],
-          "komaPlugin": [
-            "entity.name.type.component.koma"
+          "mekuruPlugin": [
+            "entity.name.type.component.mekuru"
           ],
-          "komaBrace": [
-            "punctuation.section.embedded.koma"
+          "mekuruBrace": [
+            "punctuation.section.embedded.mekuru"
           ],
-          "komaId": [
-            "entity.name.tag.id.koma"
+          "mekuruId": [
+            "entity.name.tag.id.mekuru"
           ],
-          "komaFlag": [
-            "entity.other.attribute-name.class.koma"
+          "mekuruFlag": [
+            "entity.other.attribute-name.class.mekuru"
           ],
-          "komaKey": [
-            "entity.other.attribute-name.koma"
+          "mekuruKey": [
+            "entity.other.attribute-name.mekuru"
           ],
-          "komaEquals": [
-            "keyword.operator.assignment.koma"
+          "mekuruEquals": [
+            "keyword.operator.assignment.mekuru"
           ],
-          "komaValue": [
-            "string.other.value.koma"
+          "mekuruValue": [
+            "string.other.value.mekuru"
           ],
-          "komaNumber": [
-            "constant.numeric.koma"
+          "mekuruNumber": [
+            "constant.numeric.mekuru"
           ],
-          "komaColor": [
-            "constant.other.color.koma"
+          "mekuruColor": [
+            "constant.other.color.mekuru"
           ],
-          "komaReference": [
-            "constant.other.reference.koma"
+          "mekuruReference": [
+            "constant.other.reference.mekuru"
           ]
         }
       }

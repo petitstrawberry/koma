@@ -79,7 +79,7 @@ pub struct Hover {
     pub detail: String,
 }
 
-/// What koma knows about the word at byte `offset`: the candidate it is,
+/// What mekuru knows about the word at byte `offset`: the candidate it is,
 /// had it been chosen from the list. Nothing in prose, code or math.
 pub(crate) fn hover(text: &str, offset: usize, base_dir: &Path, project: &Project, plugins: &mut Plugins) -> Option<Hover> {
     let mut offset = offset.min(text.len());
@@ -108,7 +108,7 @@ pub(crate) fn hover(text: &str, offset: usize, base_dir: &Path, project: &Projec
 /// A few words on a deck setting.
 fn about_setting(key: &str) -> &'static str {
     match key {
-        "koma" => "The version of the notation; `1` today.",
+        "mekuru" => "The version of the notation; `1` today.",
         "theme" => "The theme: a built-in name, one found by name, or the path of a theme file.",
         "title" => "The deck's title: the PDF's document title and the HTML's `<title>`.",
         "author" => "Who made it.",
@@ -307,7 +307,7 @@ fn front_matter<'a>(text: &str, line_start: usize, prefix: &'a str, project: &Pr
 
 fn body<'a>(prefix: &'a str, base_dir: &Path, plugins: &mut Plugins) -> Option<(&'a str, Vec<Completion>)> {
     let t = prefix.trim_start();
-    // Inside `code` or $math$ nothing of koma's is typed; a fence's own
+    // Inside `code` or $math$ nothing of mekuru's is typed; a fence's own
     // line is not inside either.
     let fence = t.starts_with("```") || t.starts_with("~~~") || t.starts_with("$$");
     if !fence && (prefix.matches('`').count() % 2 == 1 || prefix.matches('$').count() % 2 == 1) {
@@ -508,7 +508,7 @@ mod tests {
         (text[c.start..c.end].to_string(), c.items.into_iter().map(|i| i.label).collect())
     }
 
-    const HEAD: &str = "---\nkoma: 1\n---\n\n";
+    const HEAD: &str = "---\nmekuru: 1\n---\n\n";
 
     /// A code block that shows a fence ends at its own, longer one: what
     /// follows is the deck again, and inside it nothing is offered.
@@ -573,11 +573,11 @@ mod tests {
 
     #[test]
     fn front_matter_keys_and_values() {
-        let (typed, items) = at("---\nkoma: 1\nth|\n---\n");
+        let (typed, items) = at("---\nmekuru: 1\nth|\n---\n");
         assert_eq!(typed, "th");
         assert!(items.iter().any(|i| i == "theme") && items.iter().any(|i| i == "aspect"));
-        assert!(!items.iter().any(|i| i == "koma"), "already written");
-        let (typed, items) = at("---\nkoma: 1\ntheme: la|\n---\n");
+        assert!(!items.iter().any(|i| i == "mekuru"), "already written");
+        let (typed, items) = at("---\nmekuru: 1\ntheme: la|\n---\n");
         assert_eq!(typed, "la");
         assert_eq!(items, theme::THEMES);
         assert_eq!(at("---\naspect: |\n---\n").1, ["16:9", "4:3"]);
@@ -612,7 +612,7 @@ mod tests {
 
     #[test]
     fn image_paths_from_the_deck_folder() {
-        let dir = std::env::temp_dir().join(format!("koma-complete-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("mekuru-complete-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("figs")).unwrap();
         std::fs::write(dir.join("figs/a.svg"), "").unwrap();
@@ -629,14 +629,14 @@ mod tests {
     #[cfg(feature = "plugins")]
     #[test]
     fn plugins_with_what_they_provide() {
-        let root = std::env::temp_dir().join(format!("koma-complete-plugins-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("mekuru-complete-plugins-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(root.join("plugins")).unwrap();
         let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/plugins");
         for f in ["qr.wasm", "chart.wasm"] {
             std::fs::copy(examples.join(f), root.join("plugins").join(f)).unwrap();
         }
-        std::fs::write(root.join("koma.toml"), "[paths]\nplugins = [\"plugins\"]\n").unwrap();
+        std::fs::write(root.join("mekuru.toml"), "[paths]\nplugins = [\"plugins\"]\n").unwrap();
         let project = crate::project::load(&root, &crate::Search::default()).unwrap();
         let (_, items) = at_in(&format!("{HEAD}::: ch|"), &root, &project);
         assert!(items.iter().any(|i| i == "qr"), "{items:?}");
@@ -666,7 +666,7 @@ mod tests {
         assert_eq!(hover_at(&format!("{HEAD}- 日本語の項目 {{.st|ep}}\n")).unwrap().1, ".step");
         assert_eq!(hover_at(&format!("{HEAD}--- two-|col {{ratio=\"3:2\"}}\n")).unwrap().1, "two-col");
         assert_eq!(hover_at(&format!("{HEAD}--- two-col {{rat|io=\"3:2\"}}\n")).unwrap().1, "ratio=");
-        assert_eq!(hover_at("---\nkoma: 1\npagi|nate: false\n---\n").unwrap().1, "paginate");
+        assert_eq!(hover_at("---\nmekuru: 1\npagi|nate: false\n---\n").unwrap().1, "paginate");
         assert_eq!(hover_at(&format!("{HEAD}:: box {{#a x=0 .gho|st}}\n")).unwrap().2, "An outline only.");
         // Nothing for prose, an unknown word, or code.
         assert!(hover_at(&format!("{HEAD}ふつうの文 call|out\n")).is_none());

@@ -2,13 +2,13 @@
 //! written inside (label, value), or a CSV file named with `data`. Other
 //! blocks written inside go under the chart as its caption.
 //!
-//! The chart is a tree of koma's own boxes and text, so it takes the deck's
+//! The chart is a tree of mekuru's own boxes and text, so it takes the deck's
 //! fonts and colours and is laid out like the rest of the slide. It sizes
-//! itself to the width koma gives it, measuring its labels with koma.
+//! itself to the width mekuru gives it, measuring its labels with mekuru.
 
-wit_bindgen::generate!({ path: "../../../wit/koma-plugin.wit", world: "plugin" });
+wit_bindgen::generate!({ path: "../../../wit/mekuru-plugin.wit", world: "plugin" });
 
-use koma::plugin::types::*;
+use mekuru::plugin::types::*;
 
 struct Chart;
 
@@ -68,7 +68,7 @@ impl Guest for Chart {
         };
         let rows = rows(&data)?;
         let max = rows.iter().map(|r| r.1).fold(0.0, f32::max).max(f32::MIN_POSITIVE);
-        // koma gives the width and measures text, so the labels' column is
+        // mekuru gives the width and measures text, so the labels' column is
         // exactly as wide as the widest label.
         let width_of = |s: &str, size: TextSize| -> Result<f32, String> {
             let t = Text { markdown: s.into(), size, scale: 1.0, color: None, bold: false, align: TextAlign::Left };

@@ -1,6 +1,6 @@
-// The koma extension's code: starts `koma lsp` and connects VS Code to it.
-// Everything koma knows (diagnostics, completion, hints, the outline) comes
-// from that server, so it is what the installed koma accepts.
+// The mekuru extension's code: starts `mekuru lsp` and connects VS Code to it.
+// Everything mekuru knows (diagnostics, completion, hints, the outline) comes
+// from that server, so it is what the installed mekuru accepts.
 
 const vscode = require('vscode');
 const { LanguageClient, State } = require('vscode-languageclient/node');
@@ -9,13 +9,13 @@ let client;
 let told = false;
 
 function command() {
-  return vscode.workspace.getConfiguration('koma').get('path') || 'koma';
+  return vscode.workspace.getConfiguration('mekuru').get('path') || 'mekuru';
 }
 
 async function start() {
   const bin = command();
   const run = { command: bin, args: ['lsp'] };
-  client = new LanguageClient('koma', 'koma', { run, debug: run }, {
+  client = new LanguageClient('mekuru', 'mekuru', { run, debug: run }, {
     documentSelector: [{ language: 'markdown', scheme: 'file' }],
     // Not the output panel for every failure; one message below says what
     // to do. A server that stops later is started again by the client.
@@ -31,9 +31,9 @@ async function start() {
     const open = 'Open Settings';
     // Not awaited: the message stays up until it is dismissed.
     vscode.window
-      .showWarningMessage(`koma: could not start \`${bin} lsp\`. Install koma (a version with \`koma lsp\`), or set "koma.path" to the koma command. Highlighting and snippets still work.`, open)
+      .showWarningMessage(`mekuru: could not start \`${bin} lsp\`. Install mekuru (a version with \`mekuru lsp\`), or set "mekuru.path" to the mekuru command. Highlighting and snippets still work.`, open)
       .then((picked) => {
-        if (picked === open) vscode.commands.executeCommand('workbench.action.openSettings', 'koma.path');
+        if (picked === open) vscode.commands.executeCommand('workbench.action.openSettings', 'mekuru.path');
       });
   }
 }
@@ -53,12 +53,12 @@ async function stop() {
 async function activate(context) {
   context.subscriptions.push(
     vscode.workspace.onDidChangeConfiguration(async (e) => {
-      if (!e.affectsConfiguration('koma.path')) return;
+      if (!e.affectsConfiguration('mekuru.path')) return;
       told = false;
       await stop();
       await start();
     }),
-    vscode.commands.registerCommand('koma.restart', async () => {
+    vscode.commands.registerCommand('mekuru.restart', async () => {
       told = false;
       await stop();
       await start();

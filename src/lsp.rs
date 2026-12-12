@@ -1,15 +1,15 @@
-//! `koma lsp`: a language server over standard input and output, for
+//! `mekuru lsp`: a language server over standard input and output, for
 //! editors. It answers from the editor's text, saved or not: diagnostics as
 //! a build would report them, what can be typed at the cursor, and a few
 //! words on what is written there. (No outline: an editor's Markdown
 //! support already lists the headings, which are the slides' titles.)
 //!
-//! Only decks are answered for (Markdown whose front matter says `koma:`);
+//! Only decks are answered for (Markdown whose front matter says `mekuru:`);
 //! other Markdown files an editor opens get nothing, and no diagnostics.
 
-use koma::complete::Kind;
-use koma::lex;
-use koma::{Options, Search, Session, Severity};
+use mekuru::complete::Kind;
+use mekuru::lex;
+use mekuru::{Options, Search, Session, Severity};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::io::{BufRead, Write};
@@ -28,10 +28,10 @@ struct Doc {
     checked: bool,
 }
 
-/// Whether `text` is a koma deck: front matter with a `koma:` line.
+/// Whether `text` is a mekuru deck: front matter with a `mekuru:` line.
 pub fn is_deck(text: &str) -> bool {
     let mut lines = text.lines();
-    lines.next().is_some_and(|l| l.trim() == "---") && lines.take(200).take_while(|l| l.trim() != "---").any(|l| l.split_once(':').is_some_and(|(k, _)| k.trim() == "koma"))
+    lines.next().is_some_and(|l| l.trim() == "---") && lines.take(200).take_while(|l| l.trim() != "---").any(|l| l.split_once(':').is_some_and(|(k, _)| k.trim() == "mekuru"))
 }
 
 /// The path of a `file:` URI; nothing for other schemes.
@@ -87,30 +87,30 @@ fn range(text: &str, start: usize, end: usize) -> Value {
     json!({ "start": position(text, start), "end": position(text, end) })
 }
 
-/// The token types `koma lsp` answers with, by their number, and the kind
+/// The token types `mekuru lsp` answers with, by their number, and the kind
 /// each stands for. An editor maps each to a colour of its theme, by the
 /// kind's role.
 const TOKEN_TYPES: [(&str, lex::Kind); 13] = [
-    ("komaLayout", lex::Kind::Layout),
-    ("komaFence", lex::Kind::Fence),
-    ("komaComponent", lex::Kind::Component),
-    ("komaPlugin", lex::Kind::Plugin),
-    ("komaBrace", lex::Kind::Brace),
-    ("komaId", lex::Kind::AttrId),
-    ("komaFlag", lex::Kind::AttrFlag),
-    ("komaKey", lex::Kind::AttrKey),
-    ("komaEquals", lex::Kind::AttrEquals),
-    ("komaValue", lex::Kind::AttrValue),
-    ("komaNumber", lex::Kind::AttrNumber),
-    ("komaColor", lex::Kind::AttrColor),
-    ("komaReference", lex::Kind::Reference),
+    ("mekuruLayout", lex::Kind::Layout),
+    ("mekuruFence", lex::Kind::Fence),
+    ("mekuruComponent", lex::Kind::Component),
+    ("mekuruPlugin", lex::Kind::Plugin),
+    ("mekuruBrace", lex::Kind::Brace),
+    ("mekuruId", lex::Kind::AttrId),
+    ("mekuruFlag", lex::Kind::AttrFlag),
+    ("mekuruKey", lex::Kind::AttrKey),
+    ("mekuruEquals", lex::Kind::AttrEquals),
+    ("mekuruValue", lex::Kind::AttrValue),
+    ("mekuruNumber", lex::Kind::AttrNumber),
+    ("mekuruColor", lex::Kind::AttrColor),
+    ("mekuruReference", lex::Kind::Reference),
 ];
 
 fn token_type(kind: lex::Kind) -> Option<u32> {
     TOKEN_TYPES.iter().position(|(_, k)| *k == kind).map(|i| i as u32)
 }
 
-/// A deck's koma notation as LSP semantic tokens: five numbers a token, each
+/// A deck's mekuru notation as LSP semantic tokens: five numbers a token, each
 /// placed relative to the one before, lengths in UTF-16 units.
 pub fn semantic_tokens(text: &str) -> Vec<u32> {
     let mut data = Vec::new();
@@ -118,7 +118,7 @@ pub fn semantic_tokens(text: &str) -> Vec<u32> {
         return data;
     }
     let (mut line, mut line_start, mut last_line, mut last_col, mut last_end) = (0u32, 0usize, 0u32, 0u32, 0usize);
-    // A ```koma block is the grammar's to colour, as a ```rust block is.
+    // A ```mekuru block is the grammar's to colour, as a ```rust block is.
     for t in lex::deck_tokens(text) {
         // In order and never one inside another, as the protocol asks.
         let Some(kind) = token_type(t.kind).filter(|_| t.start >= last_end) else { continue };
@@ -170,7 +170,7 @@ pub struct Server {
     docs: HashMap<String, Doc>,
     /// Set by `shutdown`; `exit` then ends cleanly.
     stopping: bool,
-    /// How often koma stopped unexpectedly and the server went on.
+    /// How often mekuru stopped unexpectedly and the server went on.
     pub recovered: usize,
 }
 
@@ -186,7 +186,7 @@ impl Server {
         Server { session: Session::new(search.clone()), search, docs: HashMap::new(), stopping: false, recovered: 0 }
     }
 
-    /// Runs `work`; if koma panics in it (a bug, met on half-typed text),
+    /// Runs `work`; if mekuru panics in it (a bug, met on half-typed text),
     /// the server goes on with a fresh session instead of dying with the
     /// editor's documents.
     fn guarded<T>(&mut self, work: impl FnOnce(&mut Server) -> T) -> Option<T> {
@@ -211,7 +211,7 @@ impl Server {
         let uris: Vec<String> = self.docs.iter().filter(|(_, d)| !d.checked).map(|(u, _)| u.clone()).collect();
         for uri in uris {
             let diagnostics = self.guarded(|s| s.diagnostics(&uri)).unwrap_or_else(|| {
-                vec![json!({ "range": range("", 0, 0), "severity": 1, "source": "koma", "message": "koma stopped unexpectedly while checking this deck\nthis is a bug in koma; the deck's text is safe" })]
+                vec![json!({ "range": range("", 0, 0), "severity": 1, "source": "mekuru", "message": "mekuru stopped unexpectedly while checking this deck\nthis is a bug in mekuru; the deck's text is safe" })]
             });
             let Some(doc) = self.docs.get_mut(&uri) else { continue };
             doc.checked = true;
@@ -245,7 +245,7 @@ impl Server {
                     Severity::Warning => 2,
                     Severity::Note => 3,
                 };
-                json!({ "range": range(&text, start, end), "severity": severity, "source": "koma", "message": message })
+                json!({ "range": range(&text, start, end), "severity": severity, "source": "mekuru", "message": message })
             })
             .collect()
     }
@@ -282,7 +282,7 @@ impl Server {
                     "label": i.label,
                     "kind": kind,
                     "filterText": i.label,
-                    // koma's order: its own before plugins, flags before keys.
+                    // mekuru's order: its own before plugins, flags before keys.
                     "sortText": format!("{n:04}"),
                     "textEdit": { "range": replace, "newText": i.insert },
                 });
@@ -334,10 +334,10 @@ impl Server {
                     "textDocumentSync": { "openClose": true, "change": 1 },
                     "completionProvider": { "triggerCharacters": [" ", ":", "{", ".", "=", "(", "/"] },
                     "hoverProvider": true,
-                    // koma's own notation only: the editor's Markdown colours the rest.
+                    // mekuru's own notation only: the editor's Markdown colours the rest.
                     "semanticTokensProvider": { "legend": { "tokenTypes": TOKEN_TYPES.map(|(n, _)| n), "tokenModifiers": [] }, "full": true },
                 },
-                "serverInfo": { "name": "koma", "version": env!("CARGO_PKG_VERSION") },
+                "serverInfo": { "name": "mekuru", "version": env!("CARGO_PKG_VERSION") },
             })),
             "shutdown" => {
                 self.stopping = true;
@@ -367,9 +367,9 @@ impl Server {
             "textDocument/hover" => Some(self.guarded(|s| s.hover(params)).unwrap_or(Value::Null)),
             "textDocument/semanticTokens/full" => Some(json!({ "data": self.docs.get(&uri).map(|d| semantic_tokens(&d.text)).unwrap_or_default() })),
             _ => {
-                // A request must be answered; a notification koma does not know is ignored.
+                // A request must be answered; a notification mekuru does not know is ignored.
                 if let Some(id) = id {
-                    send(out, &json!({ "jsonrpc": "2.0", "id": id, "error": { "code": -32601, "message": format!("koma does not answer `{method}`") } }));
+                    send(out, &json!({ "jsonrpc": "2.0", "id": id, "error": { "code": -32601, "message": format!("mekuru does not answer `{method}`") } }));
                 }
                 return Next::Go;
             }
@@ -445,7 +445,7 @@ mod tests {
 
     #[test]
     fn a_deck_is_checked_completed_and_explained() {
-        let dir = std::env::temp_dir().join(format!("koma lsp {}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("mekuru lsp {}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         // A path with a space and Japanese, as an editor sends it.
         let uri = format!("file://{}/%E7%99%BA%E8%A1%A8.md", dir.display().to_string().replace(' ', "%20"));
@@ -455,7 +455,7 @@ mod tests {
         assert_eq!(caps["capabilities"]["textDocumentSync"]["change"], 1);
 
         // Never saved: the text is the editor's. 😀 is two UTF-16 units.
-        let text = "---\nkoma: 1\n---\n\n## こんにちは😀 {nope=1}\n\n::: callout {kind=tip}\n本文\n:::\n\n--- section\n\n# 次\n";
+        let text = "---\nmekuru: 1\n---\n\n## こんにちは😀 {nope=1}\n\n::: callout {kind=tip}\n本文\n:::\n\n--- section\n\n# 次\n";
         assert!(notify(&mut s, "textDocument/didOpen", json!({ "textDocument": { "uri": uri, "version": 1, "text": text } })).is_empty());
         assert!(s.unchecked());
         let mut out = Vec::new();
@@ -514,8 +514,8 @@ mod tests {
     }
 
     #[test]
-    fn koma_notation_is_told_to_the_editor() {
-        let text = "---\nkoma: 1\n---\n\n--- title\n\n# 題\n\n::: callout {kind=warn}\n😀あ[印]{.mark}\n:::\n";
+    fn mekuru_notation_is_told_to_the_editor() {
+        let text = "---\nmekuru: 1\n---\n\n--- title\n\n# 題\n\n::: callout {kind=warn}\n😀あ[印]{.mark}\n:::\n";
         let mut s = Server::new(Search::default());
         let init = request(&mut s, 1, "initialize", json!({}));
         let types: Vec<String> = init["capabilities"]["semanticTokensProvider"]["legend"]["tokenTypes"].as_array().unwrap().iter().map(|t| t.as_str().unwrap().to_string()).collect();
@@ -535,19 +535,19 @@ mod tests {
         assert_eq!(
             seen,
             [
-                (4, 4, 5, "komaLayout"),
-                (8, 0, 3, "komaFence"),
-                (8, 4, 7, "komaComponent"),
-                (8, 12, 1, "komaBrace"),
-                (8, 13, 4, "komaKey"),
-                (8, 17, 1, "komaEquals"),
-                (8, 18, 4, "komaValue"),
-                (8, 22, 1, "komaBrace"),
+                (4, 4, 5, "mekuruLayout"),
+                (8, 0, 3, "mekuruFence"),
+                (8, 4, 7, "mekuruComponent"),
+                (8, 12, 1, "mekuruBrace"),
+                (8, 13, 4, "mekuruKey"),
+                (8, 17, 1, "mekuruEquals"),
+                (8, 18, 4, "mekuruValue"),
+                (8, 22, 1, "mekuruBrace"),
                 // After an emoji (two units) and a kana (one).
-                (9, 6, 1, "komaBrace"),
-                (9, 7, 5, "komaFlag"),
-                (9, 12, 1, "komaBrace"),
-                (10, 0, 3, "komaFence"),
+                (9, 6, 1, "mekuruBrace"),
+                (9, 7, 5, "mekuruFlag"),
+                (9, 12, 1, "mekuruBrace"),
+                (10, 0, 3, "mekuruFence"),
             ]
         );
         // Markdown that is not a deck is left alone.
@@ -564,29 +564,29 @@ mod tests {
         let declared: Vec<&str> = package["contributes"]["semanticTokenTypes"].as_array().unwrap().iter().map(|t| t["id"].as_str().unwrap()).collect();
         assert_eq!(declared, TOKEN_TYPES.map(|(n, _)| n));
         for (name, kind) in TOKEN_TYPES {
-            assert!(kind.is_koma(), "{name}");
+            assert!(kind.is_mekuru(), "{name}");
             let scope = scopes[name][0].as_str().unwrap_or_else(|| panic!("no scope for {name}"));
             let role = kind.role().scope();
             assert!(scope == role || scope.starts_with(&format!("{role}.")), "{name} is coloured by `{scope}`, not by `{role}`");
             // And the grammar, which colours when there is no server, has it too.
-            assert!(include_str!("../editors/vscode/syntaxes/koma.injection.json").contains(scope), "the grammar has no `{scope}`");
+            assert!(include_str!("../editors/vscode/syntaxes/mekuru.injection.json").contains(scope), "the grammar has no `{scope}`");
         }
     }
 
     #[test]
     fn places_are_counted_as_editors_count() {
-        let text = "---\nkoma: 1\n---\n\n## 日本語😀 {.s\n";
+        let text = "---\nmekuru: 1\n---\n\n## 日本語😀 {.s\n";
         let at = offset_at(text, 4, 3 + 3 + 2 + 4);
-        assert_eq!(&text[..at], "---\nkoma: 1\n---\n\n## 日本語😀 {.s");
+        assert_eq!(&text[..at], "---\nmekuru: 1\n---\n\n## 日本語😀 {.s");
         assert_eq!(position(text, at), json!({ "line": 4, "character": 12 }));
-        assert_eq!(offset_at(text, 1, 99), "---\nkoma: 1".len(), "past the end of a line is its end");
+        assert_eq!(offset_at(text, 1, 99), "---\nmekuru: 1".len(), "past the end of a line is its end");
         assert_eq!(offset_at(text, 99, 0), text.len());
         assert_eq!(offset_at("a\r\nb", 0, 5), 1, "a line ends before its \\r");
         assert!(is_deck(text) && !is_deck("# a\n") && !is_deck("---\ntitle: a\n---\n"));
     }
 
     /// The tour as it would be while typing it: at every line's end, and at
-    /// places inside lines, the server answers without koma stopping.
+    /// places inside lines, the server answers without mekuru stopping.
     #[test]
     fn half_typed_decks_are_answered() {
         let tour = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/tour.md");
@@ -617,7 +617,7 @@ mod tests {
             s.check(&mut out);
             let published = sent(&out);
             assert!(!published[0]["params"]["diagnostics"].to_string().contains("stopped unexpectedly"), "at byte {cut}");
-            assert_eq!(s.recovered, 0, "koma stopped at or before byte {cut}");
+            assert_eq!(s.recovered, 0, "mekuru stopped at or before byte {cut}");
         }
         assert_eq!(s.recovered, 0);
     }

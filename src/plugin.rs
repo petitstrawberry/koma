@@ -2,11 +2,11 @@
 //!
 //! `::: qr` that is not a built-in component is looked for as `qr.wasm`;
 //! `::: chart.bar` as the component `bar` of `chart.wasm`. The file is found
-//! through `[plugins]` in koma.toml, then `[paths] plugins`, then
-//! `KOMA_PLUGIN_PATH`, then `~/.config/koma/plugins`. The interface is
-//! `wit/koma-plugin.wit`.
+//! through `[plugins]` in mekuru.toml, then `[paths] plugins`, then
+//! `MEKURU_PLUGIN_PATH`, then `~/.config/mekuru/plugins`. The interface is
+//! `wit/mekuru-plugin.wit`.
 //!
-//! A plugin gets WASI, but only what koma.toml grants it: by default no files,
+//! A plugin gets WASI, but only what mekuru.toml grants it: by default no files,
 //! no network, a clock that stands still and randomness that repeats, so the
 //! same deck always gives the same slides. Folders to read, the real clock and
 //! real randomness can be granted per plugin (`[plugins.NAME]`); the network
@@ -16,7 +16,7 @@
 
 use std::path::PathBuf;
 
-/// What koma.toml lets one plugin do beyond computing.
+/// What mekuru.toml lets one plugin do beyond computing.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Grants {
     /// Folders it may read: the name it sees them by, and where they are.
@@ -41,7 +41,7 @@ impl Grants {
     }
 }
 
-/// `[plugins]` in koma.toml: one plugin's file and grants.
+/// `[plugins]` in mekuru.toml: one plugin's file and grants.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Setting {
     pub name: String,
@@ -62,10 +62,10 @@ pub struct Info {
 
 /// Where to look for plugins, and the ones loaded so far.
 pub struct Plugins {
-    /// `[plugins]` in koma.toml.
+    /// `[plugins]` in mekuru.toml.
     pub settings: Vec<Setting>,
     pub dirs: Vec<PathBuf>,
-    /// Every plugin file the deck asked for, found or not, for `koma watch`.
+    /// Every plugin file the deck asked for, found or not, for `mekuru watch`.
     pub read: Vec<PathBuf>,
     /// The plugins this build loaded, by name.
     #[cfg_attr(not(feature = "plugins"), allow(dead_code))]
@@ -217,7 +217,7 @@ impl Plugins {
         #[cfg(not(feature = "plugins"))]
         {
             let _ = (component, grants);
-            Lookup::Broken(format!("{} is a plugin, and this koma was built without plugin support (the `plugins` feature)", path.display()))
+            Lookup::Broken(format!("{} is a plugin, and this mekuru was built without plugin support (the `plugins` feature)", path.display()))
         }
     }
 
@@ -244,13 +244,13 @@ pub mod host {
     use wasmtime_wasi::{Deterministic, FsPerms, HostMonotonicClock, HostWallClock, WasiCtx, WasiCtxView, WasiView};
 
     wasmtime::component::bindgen!({
-        path: "wit/koma-plugin.wit",
+        path: "wit/mekuru-plugin.wit",
         world: "plugin",
         imports: { default: async },
         exports: { default: async },
     });
 
-    pub use self::koma::plugin::types::*;
+    pub use self::mekuru::plugin::types::*;
 
     /// About a second of work on a laptop.
     const FUEL: u64 = 2_000_000_000;
@@ -261,10 +261,10 @@ pub mod host {
     const YIELD: u64 = 1_000_000;
     /// What a plugin may print, per call.
     const OUTPUT: usize = 64 << 10;
-    /// What koma links: its own functions and wasmtime's WASI 0.2.
-    const LINKED: &[&str] = &["koma:plugin/types", "measure", "wasi:cli/", "wasi:clocks/", "wasi:filesystem/", "wasi:io/", "wasi:random/", "wasi:sockets/"];
+    /// What mekuru links: its own functions and wasmtime's WASI 0.2.
+    const LINKED: &[&str] = &["mekuru:plugin/types", "measure", "wasi:cli/", "wasi:clocks/", "wasi:filesystem/", "wasi:io/", "wasi:random/", "wasi:sockets/"];
 
-    /// Answers `measure` for a plugin: the size of a text as koma sets it.
+    /// Answers `measure` for a plugin: the size of a text as mekuru sets it.
     pub type Measure<'m> = dyn FnMut(&Text, Option<f32>) -> Result<Extent, String> + 'm;
 
     /// From the plugin's thread to the one waiting for it.
@@ -321,13 +321,13 @@ pub mod host {
     }
 
     /// The shared types interface has no functions of its own.
-    impl koma::plugin::types::Host for State {}
+    impl mekuru::plugin::types::Host for State {}
 
     impl PluginImports for State {
         async fn measure(&mut self, t: Text, width: Option<f32>) -> Result<Extent, String> {
             let (tx, rx) = tokio::sync::oneshot::channel();
-            self.ask.send(Msg::Measure(t, width, tx)).map_err(|_| "koma is no longer waiting".to_string())?;
-            rx.await.map_err(|_| "koma is no longer waiting".to_string())?
+            self.ask.send(Msg::Measure(t, width, tx)).map_err(|_| "mekuru is no longer waiting".to_string())?;
+            rx.await.map_err(|_| "mekuru is no longer waiting".to_string())?
         }
     }
 
@@ -522,7 +522,7 @@ pub mod host {
         path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default()
     }
 
-    /// Why a plugin could not start: usually an import koma does not link.
+    /// Why a plugin could not start: usually an import mekuru does not link.
     fn missing(engine: &Engine, c: &wasmtime::component::Component, path: &Path, e: &wasmtime::Error) -> String {
         let ty = c.component_type();
         let unmet: Vec<String> = ty
@@ -534,7 +534,7 @@ pub mod host {
         if unmet.is_empty() {
             format!("cannot start {}: {}", path.display(), first_line(e))
         } else {
-            format!("{} asks for {}, which koma does not give plugins", path.display(), unmet.join(", "))
+            format!("{} asks for {}, which mekuru does not give plugins", path.display(), unmet.join(", "))
         }
     }
 

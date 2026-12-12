@@ -1,11 +1,11 @@
 ---
-koma: 1
-title: koma ツアー
+mekuru: 1
+title: mekuru ツアー
 ---
 
 --- title
 
-# koma の機能一覧
+# mekuru の機能一覧
 
 各スライドのソースは `examples/tour.md` にあります。
 
@@ -15,19 +15,19 @@ title: koma ツアー
 
 ::: canvas {h=230}
 :: box {#src x=0 y=70 w=200} deck.md
-:: box {#koma x="#src.right + 80" y=70 w=200 .accent} koma
-:: box {#pdf x="#koma.right + 80" y=0 w=230 .muted} deck.pdf
-:: box {#html x="#koma.right + 80" y="#pdf.bottom + 16" w=230 .muted} deck.html
-:: box {#png x="#koma.right + 80" y="#html.bottom + 16" w=230 .muted} PNG / SVG
-:: arrow {from=#src.right to=#koma.left}
-:: arrow {from=#koma.right to=#pdf.left .muted}
-:: arrow {from=#koma.right to=#html.left .muted}
-:: arrow {from=#koma.right to=#png.left .muted}
+:: box {#mekuru x="#src.right + 80" y=70 w=200 .accent} mekuru
+:: box {#pdf x="#mekuru.right + 80" y=0 w=230 .muted} deck.pdf
+:: box {#html x="#mekuru.right + 80" y="#pdf.bottom + 16" w=230 .muted} deck.html
+:: box {#png x="#mekuru.right + 80" y="#html.bottom + 16" w=230 .muted} PNG / SVG
+:: arrow {from=#src.right to=#mekuru.left}
+:: arrow {from=#mekuru.right to=#pdf.left .muted}
+:: arrow {from=#mekuru.right to=#html.left .muted}
+:: arrow {from=#mekuru.right to=#png.left .muted}
 :::
 
 - 実行ファイル 1 つで、Node.js も Chromium も使いません
 - HTML は外部ファイルを読まない 1 ファイル。サーバーなしでブラウザで開けば発表できます
-- `koma watch deck.md` は保存のたびにビルドし、PDF をビューアで開きます。`--html` ならブラウザで開いて自動で更新
+- `mekuru watch deck.md` は保存のたびにビルドし、PDF をビューアで開きます。`--html` ならブラウザで開いて自動で更新
 
 ---
 
@@ -314,8 +314,8 @@ UAX #14[^uax14] に従う
 
 ## 出力と発表
 
-- `koma new talk.md` でひな形を作成
-- `koma build talk.md` の既定の出力は PDF・HTML・JSON。`--png` `--svg` も指定可能
+- `mekuru new talk.md` でひな形を作成
+- `mekuru build talk.md` の既定の出力は PDF・HTML・JSON。`--png` `--svg` も指定可能
 - HTML の操作：→ / Space で次へ、← で前へ、N でノート、F で全画面
 - 連続するスライドで同じ `#id` を持つ要素は、HTML では位置が補間される
 - PDF ではステップごとに 1 ページ。`--handout` で 1 スライド 1 ページ
@@ -328,13 +328,13 @@ UAX #14[^uax14] に従う
 
 ## ほかのツールとの違い
 
-| | koma | Marp | Slidev | Typst |
+| | mekuru | Marp | Slidev | Typst |
 |:--|:--|:--|:--|:--|
-| ビルドに必要なもの | **koma だけ** | Node.js | Node.js | Typst だけ |
+| ビルドに必要なもの | **mekuru だけ** | Node.js | Node.js | Typst だけ |
 | PDF | **直接書き出す** | ブラウザで印刷 | Chromium で印刷 | 直接書き出す |
 | 発表 | **HTML 1 ファイル** | HTML | Node.js のサーバー | PDF |
 | ソース | **Markdown** | Markdown と CSS | Markdown と Vue | Typst の言語 |
-| 数式 | **koma が組む** | MathJax・KaTeX | KaTeX | Typst の記法 |
+| 数式 | **mekuru が組む** | MathJax・KaTeX | KaTeX | Typst の記法 |
 | はみ出し | **位置つきで報告** | 報告しない | 報告しない | 次のページへ |
 {.wide size=0.92}
 

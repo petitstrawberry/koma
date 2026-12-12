@@ -1,11 +1,11 @@
 ---
-koma: 1
-title: koma
+mekuru: 1
+title: mekuru
 ---
 
 --- title
 
-# koma
+# mekuru
 
 コードで書くスライドコンパイラ
 
